@@ -607,8 +607,9 @@ function install_xray() {
     fetch_file "media/xray.conf" "/etc/nginx/conf.d/xray.conf" || exit 1
     sed -i "s/xxx/${domain}/g" /etc/haproxy/haproxy.cfg
     sed -i "s/xxx/${domain}/g" /etc/nginx/conf.d/xray.conf
-    mkdir -p /run/haproxy
     fetch_file "media/nginx.conf" "/etc/nginx/nginx.conf" || exit 1
+    mkdir -p /run/haproxy /var/lib/haproxy
+    chmod 755 /var/lib/haproxy
 
     # Bundle PEM untuk HAProxy dibuat lewat helper yang sama dengan acme renew.
     if [ -x /usr/local/sbin/autoxray-ssl-reload ]; then
@@ -618,6 +619,11 @@ function install_xray() {
         chmod 600 /etc/haproxy/hap.pem
     fi
     [ -s /etc/haproxy/hap.pem ] || print_error "Bundle sertifikat HAProxy belum ada"
+    # Validasi config SEBELUM start, jangan biarkan haproxy mati karena config.
+    if command -v haproxy >/dev/null 2>&1; then
+        haproxy -c -f /etc/haproxy/haproxy.cfg || print_error "Konfigurasi HAProxy tidak valid"
+    fi
+    systemctl restart haproxy >/dev/null 2>&1 || true
     chmod 644 /etc/systemd/system/runn.service
 
     # Pertahankan User=www-data supaya kompatibel dengan skrip akun lama.
