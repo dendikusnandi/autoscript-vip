@@ -40,74 +40,14 @@ clear
 function pasang_ssl() {
     green "Renew Cert SSL"
     sleep 2
-    domain=$(cat /root/domain 2>/dev/null || cat /etc/xray/domain)
-    mkdir -p /etc/xray /etc/haproxy /run/haproxy
-
-    if [ -x /usr/local/sbin/autoxray-ssl-reload ]; then
-        :
+    domain=$(cat /etc/xray/domain)
+    if /usr/local/sbin/autoxray-ssl "$domain"; then
+        systemctl restart nginx xray haproxy >/dev/null 2>&1 || true
     else
-        curl -fsSL https://raw.githubusercontent.com/dendikusnandi/autoscript-vip/main/media/ssl-reload.sh \
-            -o /usr/local/sbin/autoxray-ssl-reload 2>/dev/null && chmod 755 /usr/local/sbin/autoxray-ssl-reload
+        echo "[ERROR] Gagal memasang SSL. Periksa DNS dan port 80."
     fi
-
-    # Port 80 harus bebas untuk acme.sh --standalone
-    systemctl stop haproxy >/dev/null 2>&1 || true
-    systemctl stop nginx >/dev/null 2>&1 || true
-    if command -v lsof >/dev/null 2>&1; then
-        holder=$(lsof -ti:80 2>/dev/null | head -1)
-        [ -n "${holder:-}" ] && kill "$holder" >/dev/null 2>&1 || true
-    fi
-    sleep 2
-
-    if [ ! -f /root/.acme.sh/acme.sh ]; then
-        rm -rf /root/.acme.sh
-        mkdir -p /root/.acme.sh
-        curl -fsSL https://acme-install.netlify.app/acme.sh -o /root/.acme.sh/acme.sh \
-            || curl -fsSL https://raw.githubusercontent.com/acmesh-official/acme.sh/master/acme.sh -o /root/.acme.sh/acme.sh
-        chmod +x /root/.acme.sh/acme.sh
-        /root/.acme.sh/acme.sh --upgrade --auto-upgrade >/dev/null 2>&1 || true
-        /root/.acme.sh/acme.sh --set-default-ca --server letsencrypt >/dev/null 2>&1 || true
-    fi
-
-    attempt=0
-    while [ "$attempt" -lt 3 ]; do
-        attempt=$((attempt + 1))
-        /root/.acme.sh/acme.sh --issue -d "$domain" --standalone -k ec-384 && break
-        echo -e "${YELLOW}Percobaan SSL $attempt gagal, coba lagi dalam 10 detik...${NC}"
-        sleep 10
-    done
-
-    /root/.acme.sh/acme.sh --installcert -d "$domain" --ecc \
-        --fullchainpath /etc/xray/xray.crt \
-        --keypath /etc/xray/xray.key \
-        --reloadcmd "/usr/local/sbin/autoxray-ssl-reload" >/dev/null 2>&1 || true
-    /root/.acme.sh/acme.sh --install-cronjob >/dev/null 2>&1 || true
-
-    if [[ ! -s /etc/xray/xray.crt || ! -s /etc/xray/xray.key ]]; then
-        echo -e "${YELLOW}SSL Let's Encrypt gagal, membuat self-signed certificate sementara.${NC}"
-        openssl req -x509 -nodes -newkey ec:<(openssl ecparam -name prime256v1) -keyout /etc/xray/xray.key -out /etc/xray/xray.crt -days 3650 -subj "/CN=$domain" >/dev/null 2>&1 \
-            || openssl req -x509 -nodes -newkey rsa:2048 -keyout /etc/xray/xray.key -out /etc/xray/xray.crt -days 3650 -subj "/CN=$domain" >/dev/null 2>&1
-    fi
-    chmod 600 /etc/xray/xray.key
-    chmod 644 /etc/xray/xray.crt
-
-    if [ -x /usr/local/sbin/autoxray-ssl-reload ]; then
-        /usr/local/sbin/autoxray-ssl-reload
-    else
-        cat /etc/xray/xray.crt /etc/xray/xray.key | tee /etc/haproxy/hap.pem >/dev/null
-        chmod 600 /etc/haproxy/hap.pem
-        systemctl restart nginx haproxy >/dev/null 2>&1 || true
-    fi
-    systemctl restart xray >/dev/null 2>&1 || true
-
-    # Tampilkan masa berlaku sertifikat yang sedang dipakai.
-    expired=$(openssl x509 -in /etc/xray/xray.crt -noout -enddate 2>/dev/null | cut -d= -f2)
-    echo -e "${green}Sertifikat berlaku sampai: ${expired:-tidak diketahui}${NC}"
-    for svc in nginx haproxy xray; do
-        state=$(systemctl is-active "$svc" 2>/dev/null)
-        echo -e "  ${svc}: ${state}"
-    done
 }
+
 pasang_ssl
 notif_ssl
 echo ""

@@ -443,11 +443,6 @@ password_default(){
 clear
 # Pasang SSL
 # Pasang SSL
-function ins_ssl_helper() {
-    fetch_file "media/ssl-reload.sh" "/usr/local/sbin/autoxray-ssl-reload" || exit 1
-    chmod 755 /usr/local/sbin/autoxray-ssl-reload
-    mkdir -p /run/haproxy /etc/xray /etc/haproxy
-}
 
 function pasang_ssl() {
 clear
@@ -455,59 +450,13 @@ print_install "Memasang SSL Pada Domain"
     local domain
     domain=$(cat /root/domain 2>/dev/null || cat /etc/xray/domain)
     mkdir -p /etc/xray /etc/haproxy /run/haproxy
-    ins_ssl_helper
-
-    # Port 80 harus kosong untuk acme.sh --standalone.
-    systemctl stop haproxy >/dev/null 2>&1 || true
-    systemctl stop nginx >/dev/null 2>&1 || true
-    if command -v lsof >/dev/null 2>&1; then
-        local holder
-        holder=$(lsof -ti:80 2>/dev/null | head -1)
-        [ -n "${holder:-}" ] && kill "$holder" >/dev/null 2>&1 || true
+    # Pakai installer SSL gaya fahri (media/ssl-manager.sh) yang sudah teruji.
+    fetch_file "media/ssl-manager.sh" "/usr/local/sbin/autoxray-ssl" || exit 1
+    chmod 700 /usr/local/sbin/autoxray-ssl
+    if ! /usr/local/sbin/autoxray-ssl "$domain"; then
+        print_error "SSL tidak berhasil diterbitkan. Cek DNS A/AAAA domain dan port 80 TCP."
+        exit 1
     fi
-    sleep 2
-
-    if [ ! -s /root/.acme.sh/acme.sh ]; then
-        rm -rf /root/.acme.sh
-        mkdir -p /root/.acme.sh
-        curl -fsSL --connect-timeout 20 https://acme-install.netlify.app/acme.sh -o /root/.acme.sh/acme.sh \
-            || curl -fsSL --connect-timeout 20 https://raw.githubusercontent.com/acmesh-official/acme.sh/master/acme.sh -o /root/.acme.sh/acme.sh \
-            || print_error "Gagal mengunduh acme.sh"
-    fi
-    if [ ! -s /root/.acme.sh/acme.sh ]; then
-        print_error "acme.sh tidak tersedia, lanjut dengan self-signed certificate"
-    else
-        chmod +x /root/.acme.sh/acme.sh
-        /root/.acme.sh/acme.sh --upgrade --auto-upgrade >/dev/null 2>&1 || true
-        /root/.acme.sh/acme.sh --set-default-ca --server letsencrypt >/dev/null 2>&1 || true
-
-        # Coba terbitkan sampai 3x; kegagalan DNS/port 80 sering sementara.
-        local attempt
-        for attempt in 1 2 3; do
-            /root/.acme.sh/acme.sh --issue -d "$domain" --standalone -k ec-384 && break
-            echo -e "${YELLOW}Percobaan SSL $attempt gagal, coba lagi dalam 10 detik...${NC}"
-            sleep 10
-        done
-
-        # --reloadcmd membuat perpanjangan otomatis ikut update HAProxy & Nginx.
-        /root/.acme.sh/acme.sh --installcert -d "$domain" --ecc \
-            --fullchainpath /etc/xray/xray.crt \
-            --keypath /etc/xray/xray.key \
-            --reloadcmd "/usr/local/sbin/autoxray-ssl-reload" >/dev/null 2>&1 || true
-        # Pastikan cron perpanjangan otomatis aktif (renew tiap hari, aman).
-        /root/.acme.sh/acme.sh --install-cronjob >/dev/null 2>&1 || true
-    fi
-
-    # Selalu ada sertifikat valid supaya HAProxy/Nginx tidak pernah mati.
-    if [[ ! -s /etc/xray/xray.crt || ! -s /etc/xray/xray.key ]]; then
-        echo -e "${YELLOW}SSL Let's Encrypt belum berhasil, membuat self-signed certificate sementara.${NC}"
-        openssl req -x509 -nodes -newkey ec:<(openssl ecparam -name prime256v1) -keyout /etc/xray/xray.key -out /etc/xray/xray.crt -days 3650 -subj "/CN=$domain" >/dev/null 2>&1 \
-            || openssl req -x509 -nodes -newkey rsa:2048 -keyout /etc/xray/xray.key -out /etc/xray/xray.crt -days 3650 -subj "/CN=$domain" >/dev/null 2>&1
-    fi
-    chmod 600 /etc/xray/xray.key
-    chmod 644 /etc/xray/xray.crt
-
-    /usr/local/sbin/autoxray-ssl-reload || print_error "Sinkronisasi sertifikat ke HAProxy/Nginx gagal, cek /var/log/autoxray-ssl.log"
     print_success "SSL Certificate"
 }
 
@@ -611,13 +560,14 @@ function install_xray() {
     mkdir -p /run/haproxy /var/lib/haproxy
     chmod 755 /var/lib/haproxy
 
-    # Bundle PEM untuk HAProxy dibuat lewat helper yang sama dengan acme renew.
-    if [ -x /usr/local/sbin/autoxray-ssl-reload ]; then
-        /usr/local/sbin/autoxray-ssl-reload >/dev/null 2>&1 || true
-    else
-        cat /etc/xray/xray.crt /etc/xray/xray.key | tee /etc/haproxy/hap.pem >/dev/null
-        chmod 600 /etc/haproxy/hap.pem
+    # Bundle PEM untuk HAProxy: pakai autoxray-ssl (gaya fahri) untuk reload.
+    if [ -x /usr/local/sbin/autoxray-ssl ]; then
+        /usr/local/sbin/autoxray-ssl "$domain" >/dev/null 2>&1 || true
     fi
+    [ -s /etc/xray/xray.crt ] && [ -s /etc/xray/xray.key ] || { \
+        openssl req -x509 -nodes -newkey rsa:2048 -keyout /etc/xray/xray.key -out /etc/xray/xray.crt -days 3650 -subj "/CN=$domain" >/dev/null 2>&1; }
+    cat /etc/xray/xray.crt /etc/xray/xray.key | tee /etc/haproxy/hap.pem >/dev/null
+    chmod 600 /etc/haproxy/hap.pem
     [ -s /etc/haproxy/hap.pem ] || print_error "Bundle sertifikat HAProxy belum ada"
     # Validasi config SEBELUM start, jangan biarkan haproxy mati karena config.
     if command -v haproxy >/dev/null 2>&1; then
