@@ -72,29 +72,60 @@ function pasang_ssl() {
     green "Pasang SSL"
     sleep 1
     domain=$(cat /root/domain)
-    STOPWEBSERVER=$(lsof -i:80 | cut -d' ' -f1 | awk 'NR==2 {print $1}')
+    if [ -x /usr/local/sbin/autoxray-ssl-reload ]; then
+        :
+    else
+        curl -fsSL https://raw.githubusercontent.com/dendikusnandi/autoscript-vip/main/media/ssl-reload.sh \
+            -o /usr/local/sbin/autoxray-ssl-reload 2>/dev/null && chmod 755 /usr/local/sbin/autoxray-ssl-reload
+    fi
+    mkdir -p /etc/xray /etc/haproxy /run/haproxy
     rm -rf /etc/xray/xray.key
     rm -rf /etc/xray/xray.crt
-    systemctl stop $STOPWEBSERVER
-    systemctl stop nginx
+    systemctl stop haproxy >/dev/null 2>&1 || true
+    systemctl stop nginx >/dev/null 2>&1 || true
+    if command -v lsof >/dev/null 2>&1; then
+        holder=$(lsof -ti:80 2>/dev/null | head -1)
+        [ -n "${holder:-}" ] && kill "$holder" >/dev/null 2>&1 || true
+    fi
+    sleep 2
     if [ ! -f /root/.acme.sh/acme.sh ]; then
         rm -rf /root/.acme.sh
-        mkdir /root/.acme.sh
-        curl https://acme-install.netlify.app/acme.sh -o /root/.acme.sh/acme.sh
+        mkdir -p /root/.acme.sh
+        curl -fsSL https://acme-install.netlify.app/acme.sh -o /root/.acme.sh/acme.sh \
+            || curl -fsSL https://raw.githubusercontent.com/acmesh-official/acme.sh/master/acme.sh -o /root/.acme.sh/acme.sh
         chmod +x /root/.acme.sh/acme.sh
-        /root/.acme.sh/acme.sh --upgrade --auto-upgrade
-        /root/.acme.sh/acme.sh --set-default-ca --server letsencrypt
+        /root/.acme.sh/acme.sh --upgrade --auto-upgrade >/dev/null 2>&1 || true
+        /root/.acme.sh/acme.sh --set-default-ca --server letsencrypt >/dev/null 2>&1 || true
     fi
-    /root/.acme.sh/acme.sh --issue -d $domain --standalone -k ec-256
-    ~/.acme.sh/acme.sh --installcert -d $domain --fullchainpath /etc/xray/xray.crt --keypath /etc/xray/xray.key --ecc || true
+    attempt=0
+    while [ "$attempt" -lt 3 ]; do
+        attempt=$((attempt + 1))
+        /root/.acme.sh/acme.sh --issue -d "$domain" --standalone -k ec-256 && break
+        echo -e "${YELLOW}Percobaan SSL $attempt gagal, coba lagi dalam 10 detik...${NC}"
+        sleep 10
+    done
+    /root/.acme.sh/acme.sh --installcert -d "$domain" --ecc \
+        --fullchainpath /etc/xray/xray.crt \
+        --keypath /etc/xray/xray.key \
+        --reloadcmd "/usr/local/sbin/autoxray-ssl-reload" >/dev/null 2>&1 || true
+    /root/.acme.sh/acme.sh --install-cronjob >/dev/null 2>&1 || true
     if [[ ! -s /etc/xray/xray.crt || ! -s /etc/xray/xray.key ]]; then
         echo -e "${YELLOW}SSL Let's Encrypt gagal, membuat self-signed certificate sementara.${NC}"
-        openssl req -x509 -nodes -newkey rsa:2048 -keyout /etc/xray/xray.key -out /etc/xray/xray.crt -days 3650 -subj "/CN=$domain" >/dev/null 2>&1
+        openssl req -x509 -nodes -newkey ec:<(openssl ecparam -name prime256v1) -keyout /etc/xray/xray.key -out /etc/xray/xray.crt -days 3650 -subj "/CN=$domain" >/dev/null 2>&1 \
+            || openssl req -x509 -nodes -newkey rsa:2048 -keyout /etc/xray/xray.key -out /etc/xray/xray.crt -days 3650 -subj "/CN=$domain" >/dev/null 2>&1
     fi
-    chmod 777 /etc/xray/xray.key
-    cat /etc/xray/xray.crt /etc/xray/xray.key | tee /etc/haproxy/hap.pem >/dev/null
-    chmod 600 /etc/haproxy/hap.pem
-    systemctl restart nginx xray haproxy >/dev/null 2>&1 || true
+    chmod 600 /etc/xray/xray.key
+    chmod 644 /etc/xray/xray.crt
+    if [ -x /usr/local/sbin/autoxray-ssl-reload ]; then
+        /usr/local/sbin/autoxray-ssl-reload
+    else
+        cat /etc/xray/xray.crt /etc/xray/xray.key | tee /etc/haproxy/hap.pem >/dev/null
+        chmod 600 /etc/haproxy/hap.pem
+        systemctl restart nginx haproxy >/dev/null 2>&1 || true
+    fi
+    sed -i "s/xxx/${domain}/g" /etc/haproxy/haproxy.cfg 2>/dev/null || true
+    sed -i "s/xxx/${domain}/g" /etc/nginx/conf.d/xray.conf 2>/dev/null || true
+    systemctl restart xray >/dev/null 2>&1 || true
 }
 function notif_addhost() {
     green "Notif AddHost Tele"
