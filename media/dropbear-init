@@ -21,7 +21,7 @@ DROPBEAR_ARGS=""
 case "$1" in
     start)
         log_daemon_msg "Starting $DESC" "$NAME"
-        start-stop-daemon --start --pidfile $PIDFILE --exec $DAEMON -- -r /etc/dropbear/dropbear_rsa_host_key -p 22 -p 443 $DROPBEAR_ARGS
+        start-stop-daemon --start --pidfile $PIDFILE --exec $DAEMON -- -r /etc/dropbear/dropbear_rsa_host_key -p 22 -p 109 $DROPBEAR_ARGS
         log_end_msg $?
         ;;
     stop)
