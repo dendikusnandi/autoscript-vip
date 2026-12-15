@@ -71,12 +71,30 @@ function pasang_domain() {
 function pasang_ssl() {
     green "Pasang SSL"
     sleep 1
-    domain=$(cat /etc/xray/domain)
-    if /usr/local/sbin/autoxray-ssl "$domain"; then
-        systemctl restart nginx xray haproxy >/dev/null 2>&1 || true
-    else
-        echo "[ERROR] Gagal memasang SSL. Periksa DNS dan port 80."
+    domain=$(cat /root/domain)
+    STOPWEBSERVER=$(lsof -i:80 | cut -d' ' -f1 | awk 'NR==2 {print $1}')
+    rm -rf /etc/xray/xray.key
+    rm -rf /etc/xray/xray.crt
+    systemctl stop $STOPWEBSERVER
+    systemctl stop nginx
+    if [ ! -f /root/.acme.sh/acme.sh ]; then
+        rm -rf /root/.acme.sh
+        mkdir /root/.acme.sh
+        curl https://acme-install.netlify.app/acme.sh -o /root/.acme.sh/acme.sh
+        chmod +x /root/.acme.sh/acme.sh
+        /root/.acme.sh/acme.sh --upgrade --auto-upgrade
+        /root/.acme.sh/acme.sh --set-default-ca --server letsencrypt
     fi
+    /root/.acme.sh/acme.sh --issue -d $domain --standalone -k ec-256
+    ~/.acme.sh/acme.sh --installcert -d $domain --fullchainpath /etc/xray/xray.crt --keypath /etc/xray/xray.key --ecc || true
+    if [[ ! -s /etc/xray/xray.crt || ! -s /etc/xray/xray.key ]]; then
+        echo -e "${YELLOW}SSL Let's Encrypt gagal, membuat self-signed certificate sementara.${NC}"
+        openssl req -x509 -nodes -newkey rsa:2048 -keyout /etc/xray/xray.key -out /etc/xray/xray.crt -days 3650 -subj "/CN=$domain" >/dev/null 2>&1
+    fi
+    chmod 777 /etc/xray/xray.key
+    cat /etc/xray/xray.crt /etc/xray/xray.key | tee /etc/haproxy/hap.pem >/dev/null
+    chmod 600 /etc/haproxy/hap.pem
+    systemctl restart nginx xray haproxy >/dev/null 2>&1 || true
 }
 function notif_addhost() {
     green "Notif AddHost Tele"

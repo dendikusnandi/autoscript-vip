@@ -134,8 +134,8 @@ service cron restart > /dev/null 2>&1
 cat >/var/www/html/vmess-$user.txt <<-END
 
 ====================
-BY FAHRI ALIMUDIN
-082328013583
+BY DENDI KUSNANDI
+083193730628
 ====================
 
 # Format Vmess WS TLS

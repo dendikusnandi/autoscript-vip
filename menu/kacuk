@@ -97,7 +97,7 @@ center() {
 
 function Sc_Credit(){
 BOX_WIDTH=48
-TEXT="SCRIPT BY FAHRI ALIMUDIN 082328013583 082328013583 "
+TEXT="SCRIPT BY DENDI KUSNANDI 083193730628 083193730628 "
 TEXT_LENGTH=${#TEXT}
 LEFT_PADDING=$(( (BOX_WIDTH - TEXT_LENGTH) / 2 ))
 RIGHT_PADDING=$(( BOX_WIDTH - TEXT_LENGTH - LEFT_PADDING ))
@@ -109,7 +109,7 @@ echo -e "\033[0;32m  ═══════════════════�
 read -p "Tekan Enter untuk kembali ke menu..."
 m-sshws
 }
-function Fahri_Banner() {
+function Dendi_Banner() {
 clear
 BOX_WIDTH=48
 TEXT="[ USER LOGIN UDP ]"
@@ -145,7 +145,7 @@ sed -i "d" /tmp/login-udp-fix.txt
 cat /tmp/login-udp-db1.txt | sort | uniq > /tmp/login-udp-fix.txt
 clear
 data3=(`cat /tmp/login-udp-fix.txt | awk '{print $2}'`)
-Fahri_Banner
+Dendi_Banner
 garis_atas
 for akun in "${data3[@]}"
 do

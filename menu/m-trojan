@@ -21,7 +21,7 @@ echo -e "     ${GREEN}[${BIWhite}4${GREEN}] ${NC}Renew Account Trojan      "
 echo -e "     ${GREEN}[${BIWhite}5${GREEN}] ${NC}Cek User Login Account Trojan      "
 echo -e "     ${GREEN}[${BIWhite}0${GREEN}] Back To Menu     "
 echo -e " "
-echo -e "     \e[1;97;101m✶ Install by Fahri Alimudin 082328013583 082328013583 ✶ ${NC} "
+echo -e "     \e[1;97;101m✶ Install by Dendi Kusnandi 083193730628 083193730628 ✶ ${NC} "
 echo -e " ${PURPLE}└──────────────────────────────────────────────┘${NC}"
 echo ""
 read -p " Select menu : " opt || exit 0

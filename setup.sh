@@ -96,10 +96,10 @@ echo -e "${YELLOW}----------------------------------------------------------${NC
 echo -e " Autoscript VPN Multiport - Ubuntu 22.04 / 24.04"
 echo -e " Dev > Script ${YELLOW}(${NC}${green} Stable Edition ${NC}${YELLOW})${NC}"
 echo -e " This Will Quick Setup VPN Server On Your Server"
-echo -e " Author     : ${green}Fahri Alimudin${NC}"
-echo -e " Contact    : ${green}082328013583${NC} | Telegram: ${BLUE}@fahrialimudin${NC}"
-echo -e " Repository : https://github.com/fahrialimudin/autoscript-vip"
-echo -e " © Fahri Alimudin 082328013583 ${YELLOW}(${NC} 2026 ${YELLOW})${NC}"
+echo -e " Author     : ${green}Dendi Kusnandi${NC}"
+echo -e " Contact    : ${green}083193730628${NC} | Telegram: ${BLUE}@dendikusnandi${NC}"
+echo -e " Repository : https://github.com/dendikusnandi/autoscript-vip"
+echo -e " © Dendi Kusnandi 083193730628 ${YELLOW}(${NC} 2026 ${YELLOW})${NC}"
 echo -e "${YELLOW}----------------------------------------------------------${NC}"
 echo ""
 
@@ -150,7 +150,7 @@ export GIT_TERMINAL_PROMPT=0
 # REPO
 # Default repository. Boleh dioverride saat install:
 # REPO="https://raw.githubusercontent.com/USER/REPO/main/" bash setup.sh
-REPO="${REPO:-https://raw.githubusercontent.com/fahrialimudin/autoscript-vip/main/}"
+REPO="${REPO:-https://raw.githubusercontent.com/dendikusnandi/autoscript-vip/main/}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 fetch_file() {
@@ -405,7 +405,7 @@ function pasang_domain() {
     if [[ -z "$host1" ]]; then
         clear
         echo -e "${YELLOW}----------------------------------------------------------${NC}"
-        echo -e " Author : ${green}Fahri Alimudin${NC} | 082328013583"
+        echo -e " Author : ${green}Dendi Kusnandi${NC} | 083193730628"
         echo -e " Masukkan domain/subdomain yang sudah mengarah ke IP VPS ini."
         echo -e " Contoh: vpn.domainanda.com"
         echo -e "${YELLOW}----------------------------------------------------------${NC}"
@@ -443,17 +443,27 @@ password_default(){
 clear
 # Pasang SSL
 function pasang_ssl() {
-    clear
-    print_install "Memasang SSL Pada Domain"
-    local domain
-    domain=$(cat /etc/xray/domain)
-    # Gunakan klien ACME resmi dan jangan hapus akun/sertifikat saat renew.
-    fetch_file "media/ssl-manager.sh" "/usr/local/sbin/autoxray-ssl" || exit 1
-    chmod 700 /usr/local/sbin/autoxray-ssl
-    if ! /usr/local/sbin/autoxray-ssl "$domain"; then
-        print_error "SSL tidak berhasil diterbitkan. Cek DNS A/AAAA domain dan port 80 TCP."
-        exit 1
+clear
+print_install "Memasang SSL Pada Domain"
+    rm -rf /etc/xray/xray.key
+    rm -rf /etc/xray/xray.crt
+    domain=$(cat /root/domain)
+    STOPWEBSERVER=$(lsof -i:80 | cut -d' ' -f1 | awk 'NR==2 {print $1}')
+    rm -rf /root/.acme.sh
+    mkdir /root/.acme.sh
+    systemctl stop $STOPWEBSERVER
+    systemctl stop nginx
+    curl https://acme-install.netlify.app/acme.sh -o /root/.acme.sh/acme.sh
+    chmod +x /root/.acme.sh/acme.sh
+    /root/.acme.sh/acme.sh --upgrade --auto-upgrade
+    /root/.acme.sh/acme.sh --set-default-ca --server letsencrypt
+    /root/.acme.sh/acme.sh --issue -d $domain --standalone -k ec-256
+    ~/.acme.sh/acme.sh --installcert -d $domain --fullchainpath /etc/xray/xray.crt --keypath /etc/xray/xray.key --ecc || true
+    if [[ ! -s /etc/xray/xray.crt || ! -s /etc/xray/xray.key ]]; then
+        echo -e "${YELLOW}SSL Let's Encrypt gagal/tertunda, membuat self-signed certificate sementara.${NC}"
+        openssl req -x509 -nodes -newkey ec:<(openssl ecparam -name prime256v1) -keyout /etc/xray/xray.key -out /etc/xray/xray.crt -days 3650 -subj "/CN=$domain" >/dev/null 2>&1 || openssl req -x509 -nodes -newkey rsa:2048 -keyout /etc/xray/xray.key -out /etc/xray/xray.crt -days 3650 -subj "/CN=$domain" >/dev/null 2>&1
     fi
+    chmod 777 /etc/xray/xray.key
     print_success "SSL Certificate"
 }
 
@@ -554,10 +564,9 @@ function install_xray() {
     sed -i "s/xxx/${domain}/g" /etc/haproxy/haproxy.cfg
     sed -i "s/xxx/${domain}/g" /etc/nginx/conf.d/xray.conf
     fetch_file "media/nginx.conf" "/etc/nginx/nginx.conf" || exit 1
-    if ! /usr/local/sbin/autoxray-ssl-reload 2>/dev/null; then
-        print_error "Gagal membuat PEM untuk HAProxy"
-        exit 1
-    fi
+
+cat /etc/xray/xray.crt /etc/xray/xray.key | tee /etc/haproxy/hap.pem
+chmod 600 /etc/haproxy/hap.pem
     chmod 644 /etc/systemd/system/runn.service
 
     # Pertahankan User=www-data supaya kompatibel dengan skrip akun lama.
@@ -749,15 +758,38 @@ print_success "SSHD"
 clear
 function ins_dropbear(){
 clear
-print_install "Menginstall Dropbear"
-# // Installing Dropbear
-apt-get install "${APT_ARGS[@]}" dropbear > /dev/null 2>&1
+print_install "Menginstall Dropbear 2017"
+# // Install dependencies build
+apt-get install "${APT_ARGS[@]}" build-essential zlib1g-dev > /dev/null 2>&1
+# // Compile Dropbear 2017.75 dari source
+cd /usr/src || cd /root
+rm -rf dropbear-2017.75 dropbear-2017.75.tar.bz2
+curl -fsSL --connect-timeout 20 https://matt.ucc.asn.au/dropbear/releases/dropbear-2017.75.tar.bz2 -o dropbear-2017.75.tar.bz2 \
+  || wget -q https://matt.ucc.asn.au/dropbear/releases/dropbear-2017.75.tar.bz2
+tar -xjf dropbear-2017.75.tar.bz2
+cd dropbear-2017.75 || exit 1
+./configure --prefix=/usr/local > /dev/null 2>&1
+make -j"$(nproc)" > /dev/null 2>&1
+make install > /dev/null 2>&1
+ln -sf /usr/local/sbin/dropbear /usr/sbin/dropbear
+ln -sf /usr/local/bin/dbclient /usr/bin/dbclient
+ln -sf /usr/local/bin/dropbearkey /usr/bin/dropbearkey
+ln -sf /usr/local/bin/dbscp /usr/bin/dbscp 2>/dev/null || true
+# // Nonaktifkan dropbear bawaan apt (jika terpasang), pakai binary 2017
+systemctl stop dropbear >/dev/null 2>&1 || true
+apt-get remove -y dropbear 2>/dev/null || true
+rm -f /etc/init.d/dropbear
+fetch_file "media/dropbear-init" "/etc/init.d/dropbear" || exit 1
+chmod +x /etc/init.d/dropbear
+mkdir -p /etc/dropbear
+[ -f /etc/dropbear/dropbear_rsa_host_key ] || /usr/local/bin/dropbearkey -t rsa -s 2048 -f /etc/dropbear/dropbear_rsa_host_key > /dev/null 2>&1
 fetch_file "media/issue.net" "/etc/issue.net" || exit 1
 fetch_file "media/dropbear.conf" "/etc/default/dropbear"
 chmod +x /etc/default/dropbear
 /etc/init.d/dropbear restart
 /etc/init.d/dropbear status
-print_success "Dropbear"
+dropbear -V 2>&1 | head -1
+print_success "Dropbear 2017"
 }
 
 clear

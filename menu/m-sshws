@@ -31,7 +31,7 @@ echo -e "     ${asu}[${BIWhite}10${asu}]${NC} Cek All Member Ssh "
 echo -e "     ${asu}[${BIWhite}11${asu}]${NC} Tendang User Multi"
 echo -e "     ${asu}[${BIWhite}0${asu}]${NC}  Back To Menu      "
 echo -e " "
-echo -e "     \e[1;97;101m✶ Install by Fahri Alimudin 082328013583 082328013583 ✶ ${NC} "
+echo -e "     \e[1;97;101m✶ Install by Dendi Kusnandi 083193730628 083193730628 ✶ ${NC} "
 echo -e "${PURPLE}└───────────────────────────────────────────────┘${NC}"
 echo ""
 read -p " Select menu : " opt || exit 0

@@ -75,8 +75,8 @@ vlesslink3="vless://${uuid}@${domain}:443?encryption=none&security=tls&sni=${dom
 cat >/var/www/html/vless-$user.txt <<-END
 
 ====================
-BY FAHRI ALIMUDIN
-082328013583
+BY DENDI KUSNANDI
+083193730628
 ====================
 
 # Format Vless WS TLS
