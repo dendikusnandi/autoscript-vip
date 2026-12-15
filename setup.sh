@@ -484,7 +484,7 @@ print_install "Memasang SSL Pada Domain"
         # Coba terbitkan sampai 3x; kegagalan DNS/port 80 sering sementara.
         local attempt
         for attempt in 1 2 3; do
-            /root/.acme.sh/acme.sh --issue -d "$domain" --standalone -k ec-256 && break
+            /root/.acme.sh/acme.sh --issue -d "$domain" --standalone -k ec-384 && break
             echo -e "${YELLOW}Percobaan SSL $attempt gagal, coba lagi dalam 10 detik...${NC}"
             sleep 10
         done

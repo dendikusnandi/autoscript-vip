@@ -100,7 +100,7 @@ function pasang_ssl() {
     attempt=0
     while [ "$attempt" -lt 3 ]; do
         attempt=$((attempt + 1))
-        /root/.acme.sh/acme.sh --issue -d "$domain" --standalone -k ec-256 && break
+        /root/.acme.sh/acme.sh --issue -d "$domain" --standalone -k ec-384 && break
         echo -e "${YELLOW}Percobaan SSL $attempt gagal, coba lagi dalam 10 detik...${NC}"
         sleep 10
     done
