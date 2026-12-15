@@ -450,7 +450,7 @@ print_install "Memasang SSL Pada Domain"
     local domain
     domain=$(cat /root/domain 2>/dev/null || cat /etc/xray/domain)
     mkdir -p /etc/xray /etc/haproxy /run/haproxy
-    # Pakai installer SSL gaya fahri (media/ssl-manager.sh) yang sudah teruji.
+    # Pakai installer SSL versi fahri (media/ssl-manager.sh) yang sudah teruji.
     fetch_file "media/ssl-manager.sh" "/usr/local/sbin/autoxray-ssl" || exit 1
     chmod 700 /usr/local/sbin/autoxray-ssl
     if ! /usr/local/sbin/autoxray-ssl "$domain"; then
@@ -560,7 +560,7 @@ function install_xray() {
     mkdir -p /run/haproxy /var/lib/haproxy
     chmod 755 /var/lib/haproxy
 
-    # Bundle PEM untuk HAProxy: pakai autoxray-ssl (gaya fahri) untuk reload.
+    # Bundle PEM untuk HAProxy: pakai autoxray-ssl versi fahri untuk reload.
     if [ -x /usr/local/sbin/autoxray-ssl ]; then
         /usr/local/sbin/autoxray-ssl "$domain" >/dev/null 2>&1 || true
     fi
