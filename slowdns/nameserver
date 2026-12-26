@@ -33,17 +33,54 @@ cd "$TMPDIR"
 fetch_asset dnstt-server dnstt-server
 fetch_asset dnstt-client dnstt-client
 chmod +x dnstt-server dnstt-client
-./dnstt-server -gen-key -privkey-file server.key -pubkey-file server.pub
 install -m 755 dnstt-server /etc/slowdns/dnstt-server
 install -m 755 dnstt-client /etc/slowdns/dnstt-client
-install -m 600 server.key /etc/slowdns/server.key
-install -m 644 server.pub /etc/slowdns/server.pub
+
+if [ -s /etc/slowdns/server.key ] && [ -s /etc/slowdns/server.pub ]; then
+    echo "Mempertahankan key SlowDNS yang sudah ada."
+else
+    ./dnstt-server -gen-key -privkey-file server.key -pubkey-file server.pub
+    install -m 600 server.key /etc/slowdns/server.key
+    install -m 644 server.pub /etc/slowdns/server.pub
+fi
 
 fetch_asset server /etc/systemd/system/server.service
 sed -i "s/xxxx/${NS_DOMAIN}/g" /etc/systemd/system/server.service
 systemctl daemon-reload
 systemctl disable --now client.service >/dev/null 2>&1 || true
-systemctl enable --now server.service || true
+systemctl enable server.service >/dev/null 2>&1 || true
+systemctl restart server.service
 
-echo "SlowDNS NS: $NS_DOMAIN"
-echo "Tambahkan NS record dns.${DOMAIN_PATH} di panel DNS Anda jika ingin memakai SlowDNS."
+PUBKEY=$(cat /etc/slowdns/server.pub)
+echo "SlowDNS NS   : $NS_DOMAIN"
+echo "Public Key   : $PUBKEY"
+echo "Target SSH   : 127.0.0.1:22 (OpenSSH)"
+echo "MTU          : 512"
+echo ""
+echo "DNS record di panel DNS (Cloudflare, DNS Only / proxy off):"
+echo "  A   ${DOMAIN_PATH} -> IP VPS"
+echo "  NS  ${NS_DOMAIN} -> ${DOMAIN_PATH}"
+
+if command -v dig >/dev/null 2>&1; then
+    A_REC=$(dig +short "$DOMAIN_PATH" A @1.1.1.1 2>/dev/null | head -n 1 || true)
+    zone="$DOMAIN_PATH"
+    zone_ns=""
+    while [ -n "$zone" ]; do
+        zone_ns=$(dig +short NS "$zone" @1.1.1.1 2>/dev/null | head -n 1 || true)
+        [ -n "$zone_ns" ] && break
+        case "$zone" in
+            *.*) zone="${zone#*.}" ;;
+            *) zone="" ;;
+        esac
+    done
+    NS_REC=""
+    if [ -n "$zone_ns" ]; then
+        NS_REC=$(dig +time=3 +tries=1 +noall +answer +authority NS "$NS_DOMAIN" "@$zone_ns" 2>/dev/null | awk '$4 == "NS" {print $5; exit}' || true)
+    fi
+    if [ -n "$A_REC" ] && [ -n "$NS_REC" ]; then
+        echo "Status DNS   : OK (A=${A_REC}, NS=${NS_REC})"
+    else
+        echo "Status DNS   : BELUM LENGKAP (A=${A_REC:-tidak ada}, NS=${NS_REC:-tidak ada})"
+        echo "               Tambahkan record A dan NS di atas agar SlowDNS bisa diakses publik."
+    fi
+fi

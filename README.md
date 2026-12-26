@@ -96,18 +96,35 @@ apt update -y && apt install -y wget curl ca-certificates && wget -q https://raw
 - 🌐 **Nginx & HAProxy** — Web server & reverse proxy multiport
 - ⚡ **Xray Core** — Vless, Vmess, Trojan, Shadowsocks (WS & gRPC)
 - 🔒 **SSL Let's Encrypt** — Sertifikat SSL otomatis (ECDSA P-384, TLS 1.2–1.3)
-- 🔑 **OpenSSH & Dropbear** — Multi port (22, 2222, 2223, 109, 143)
+- 🔑 **OpenSSH & Dropbear 2017.75** — Multi port (22, 2222, 2223, 109, 143)
 - 🌐 **ePro WebSocket Proxy** — SSH & OpenVPN over WebSocket
 - 🌍 **OpenVPN** — TCP, UDP, & WebSocket (`.ovpn` siap unduh di port 81)
 - 🟣 **NoobzVPNs** — TCP & SSL
 - 📡 **UDP Custom & BadVPN** — Support gaming & call
-- 🐢 **SlowDNS (dnstt)** — Tunnel via DNS (`MTU 512`, stabil di ISP & DNS publik)
+- 🐢 **SlowDNS (dnstt)** — Tunnel via DNS (`MTU 512`, server kompatibel payload klien, key tidak berubah saat reinstall)
 - 💨 **Speedtest VPS** by Ookla & **Gotop** monitoring resource
 - 📊 **Vnstat** — Monitoring bandwidth
 - 🚦 **Limit IP, Quota, & Speed** — Kontrol pemakaian user
 - 🔄 **Auto Reboot, Auto Delete Expired, & Auto Backup** (Lokal / Google Drive)
 - 🧠 **Swap Memory 1GB & BBR** — Optimasi RAM & jaringan
 - 🎨 **Custom Menu Color** — 25 tema warna menu utama
+
+---
+
+## 🐢 CATATAN SLOWDNS
+
+- Install/perbaiki: `bash <(curl -fsSL https://raw.githubusercontent.com/dendikusnandi/autoscript-vip/main/slowdns/nameserver)`
+- Reinstall mempertahankan `server.key` dan `server.pub`, jadi Public Key klien tidak berubah.
+- Pastikan DNS record berikut ada di panel DNS (DNS Only / proxy off):
+  - `A` `<domain>` → IP VPS
+  - `NS` `dns.<domain>` → `<domain>`
+- Cek log server: `journalctl -u server -n 50 --no-pager`
+- Server dnstt sudah dipatch agar menerima payload handshake dari klien SlowDNS (lihat `slowdns/dnstt-allow-client-payload.patch`).
+
+## 🔑 CATATAN DROPBEAR
+
+- Dropbear yang terpasang adalah **2017.75** (bukan 2022.83). Cek dengan `dropbear -V`.
+- Menu `m-system` opsi `7` (FIX DROPBEAR) atau `setup.sh` akan compile dan install Dropbear 2017.75.
 
 ---
 

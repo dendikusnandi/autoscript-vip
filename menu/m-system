@@ -11,20 +11,17 @@ clear
 clear
 
 function cok(){
-rm -rf fv-dropbear.sh
-apt -y remove dropbear
-sleep 0.5
-apt -y purge dropbear
-sleep 0.5
-apt-get -y --purge remove dropbear
-sleep 0.5
-apt-get install dropbear -y > /dev/null 2>&1
-wget -O /etc/issue.net "https://raw.githubusercontent.com/dendikusnandi/autoscript-vip/main/media/issue.net"
+clear
+echo -e " Installing Dropbear 2017..."
+wget -q -O /etc/issue.net "https://raw.githubusercontent.com/dendikusnandi/autoscript-vip/main/media/issue.net" || true
 wget -q -O /etc/default/dropbear "https://raw.githubusercontent.com/dendikusnandi/autoscript-vip/main/media/dropbear.conf"
 chmod +x /etc/default/dropbear
-/etc/init.d/dropbear restart
-systemctl restart dropbear
-rm -rf fv-dropbear.sh
+if wget -q -O /tmp/dropbear-2017.sh "https://raw.githubusercontent.com/dendikusnandi/autoscript-vip/main/media/dropbear-2017.sh"; then
+  bash /tmp/dropbear-2017.sh
+else
+  echo -e " Gagal mengunduh installer Dropbear 2017."
+fi
+rm -f /tmp/dropbear-2017.sh
 read -n 1 -s -r -p "Press any key to back on menu" || exit 0
     m-system
 }

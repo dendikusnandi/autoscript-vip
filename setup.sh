@@ -749,15 +749,14 @@ print_success "SSHD"
 clear
 function ins_dropbear(){
 clear
-print_install "Menginstall Dropbear"
-# // Installing Dropbear
+print_install "Menginstall Dropbear 2017"
+# // Installing Dropbear 2017.75 (paket apt dipakai untuk unit service)
 apt-get install "${APT_ARGS[@]}" dropbear > /dev/null 2>&1
 fetch_file "media/issue.net" "/etc/issue.net" || exit 1
 fetch_file "media/dropbear.conf" "/etc/default/dropbear"
 chmod +x /etc/default/dropbear
-/etc/init.d/dropbear restart
-/etc/init.d/dropbear status
-print_success "Dropbear"
+run_file "media/dropbear-2017.sh" || { print_error "Dropbear 2017 gagal dipasang"; exit 1; }
+print_success "Dropbear 2017"
 }
 
 clear
