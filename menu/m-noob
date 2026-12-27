@@ -32,6 +32,7 @@ export RECEIVE="[${YELLOW} RECEIVE ${NC}]"
 export BOLD="\e[1m"
 export WARNING="${RED}\e[5m"
 export UNDERLINE="\e[4m"
+ui_legacy_init 2>/dev/null || true
 
 # // Exporting URL Host
 export Server_URL="autosc.me/aio"

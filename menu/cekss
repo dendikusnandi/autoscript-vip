@@ -17,7 +17,18 @@ ORANGE='\033[0;33m'
 LIGHT='\033[0;37m'
 grenbo="\e[92;1m"
 
+# Palet cerah modern autoscript-vip (pustaka ui)
+for _ui in /usr/local/sbin/ui /opt/autoxray/menu/ui "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")/ui"; do
+    [ -f "$_ui" ] && { . "$_ui"; break; }
+done
+ui_legacy_init 2>/dev/null || true
+
 clear
+
+if [ ! -f /etc/xray/config.json ]; then
+    echo -e "${UI_WARN:-}  Data Shadowsocks belum tersedia (/etc/xray/config.json tidak ditemukan).${UI_RST:-}"
+    exit 0
+fi
 
 echo -n >/tmp/other.txt
 data=($(cat /etc/xray/config.json | grep '^#!#' | cut -d ' ' -f 2 | sort | uniq))
@@ -31,10 +42,10 @@ for akun in "${data[@]}"; do
     fi
 
     echo -n >/tmp/ipshadowsocks.txt
-    data2=($(cat /var/log/xray/access.log | tail -n 500 | cut -d " " -f 3 | sed 's/tcp://g' | cut -d ":" -f 1 | sort | uniq))
+    data2=($(cat /var/log/xray/access.log 2>/dev/null | tail -n 500 | cut -d " " -f 3 | sed 's/tcp://g' | cut -d ":" -f 1 | sort | uniq))
     for ip in "${data2[@]}"; do
 
-        jum=$(cat /var/log/xray/access.log | grep -w "$akun" | tail -n 500 | cut -d " " -f 3 | sed 's/tcp://g' | cut -d ":" -f 1 | grep -w "$ip" | sort | uniq)
+        jum=$(cat /var/log/xray/access.log 2>/dev/null | grep -w "$akun" | tail -n 500 | cut -d " " -f 3 | sed 's/tcp://g' | cut -d ":" -f 1 | grep -w "$ip" | sort | uniq)
         if [[ "$jum" = "$ip" ]]; then
             echo "$jum" >>/tmp/ipshadowsocks.txt
         else

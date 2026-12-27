@@ -1,42 +1,54 @@
 #!/bin/bash
-# pewarna hidup
-red='\e[1;31m'
-green="\033[1;97m"
-blue="\033[1;96m"
-NC='\e[0m'
+# Kunci akun SSH (passwd -l) berdasarkan daftar akun di /etc/passwd.
+
+for _ui in /usr/local/sbin/ui /opt/autoxray/menu/ui "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")/ui"; do
+    [ -f "$_ui" ] && { . "$_ui"; break; }
+done
+type ui_header >/dev/null 2>&1 || { echo "Pustaka UI (ui) belum terpasang. Jalankan Update Menu."; exit 1; }
+
+list_accounts() {
+    local akun uid exp status
+    while IFS=: read -r akun _ uid _ _ _ _; do
+        [ "$uid" -ge 1000 ] 2>/dev/null || continue
+        case "$akun" in nobody|*nologin*) continue ;; esac
+        exp=$(chage -l "$akun" 2>/dev/null | grep -i 'Account expires' | awk -F': ' '{print $2}')
+        status=$(passwd -S "$akun" 2>/dev/null | awk '{print $2}')
+        if [ "$status" = "L" ]; then
+            ui_row "$(printf ' %-17s %-18s %s' "$akun" "${exp:--}" "● LOCKED")"
+        else
+            ui_row "$(printf ' %-17s %-18s %s' "$akun" "${exp:--}" "● UNLOCKED")"
+        fi
+    done < /etc/passwd
+}
+
 clear
-echo -e "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" | lolcat
-echo -e "\E[1;41;97m               LOCK ACCOUNT SSH               \E[0m"
-echo -e "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" | lolcat    
-echo "USERNAME          EXP DATE          STATUS"
-echo -e "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" | lolcat
-while read expired
-do
-AKUN="$(echo $expired | cut -d: -f1)"
-ID="$(echo $expired | grep -v nobody | cut -d: -f3)"
-exp="$(chage -l $AKUN | grep "Account expires" | awk -F": " '{print $2}')"
-status="$(passwd -S $AKUN | awk '{print $2}' )"
-if [[ $ID -ge 1000 ]]; then
-if [[ "$status" = "L" ]]; then
-printf "%-17s %2s %-17s %2s \n" "$AKUN" "$exp     " "LOCKED"
+printf '\n'
+ui_header "LOCK ACCOUNT SSH" "Kunci akses login akun SSH"
+ui_row "$(printf ' %-17s %-18s %s' "USERNAME" "EXP DATE" "STATUS")"
+ui_sep
+list_accounts
+ui_footer
+
+ui_ask "Username" username
+if [ -z "$username" ] || ! grep -qE "^${username}:" /etc/passwd; then
+    clear
+    ui_err "Akun tidak ditemukan: ${username:-kosong}"
+    ui_pause
+    clear; exec menu
+fi
+
+if passwd -l "$username" >/dev/null 2>&1; then
+    systemctl restart ws 2>/dev/null || true
+    clear
+    printf '\n'
+    ui_header "AKUN DIKUNCI"
+    ui_kv "Username" "$username"
+    ui_kv "Status" "LOCKED" "$UI_OK"
+    ui_footer
+    ui_ok "Akses login $username berhasil dikunci."
 else
-printf "%-17s %2s %-17s %2s \n" "$AKUN" "$exp     " "UNLOCKED"
+    ui_err "Gagal mengunci akun $username. Cek: passwd -l $username"
 fi
-fi
-done < /etc/passwd
-echo -e "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" | lolcat
-echo ""
-read -p "Input Username Account : " username
-egrep "^$username" /etc/passwd >/dev/null
-passwd -l $username
+ui_pause "Tekan tombol apa saja untuk kembali ke menu..."
 clear
-  echo " "
-  echo " "
-  echo -e "\033[0;34m───────────────────\033[0m"
-  echo -e "Username ${blue}$username${NC} Sukses Di ${red}LOCKED !${NC}."
-  echo -e "Akses Login username ${blue}$username${NC} Telah Di locked."
-  echo -e "\033[0;34m───────────────────\033[0m"
-  systemctl restart ws
-  echo ""
-read -n 1 -s -r -p "Enter Back To Menu"
-menu
+exec menu

@@ -10,6 +10,12 @@ WhiteBe="\033[5;37m"
 GreenBe="\033[5;32m"
 YellowBe="\033[5;33m"
 BlueBe="\033[5;34m"
+
+# Palet cerah modern autoscript-vip (pustaka ui)
+for _ui in /usr/local/sbin/ui /opt/autoxray/menu/ui "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")/ui"; do
+    [ -f "$_ui" ] && { . "$_ui"; break; }
+done
+ui_legacy_init 2>/dev/null || true
 # . Liner 
 
 clear

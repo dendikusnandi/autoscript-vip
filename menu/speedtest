@@ -3,7 +3,14 @@
 # File ini berbentuk shell script, bukan binary, agar aman di Ubuntu 22/24.
 # Saat dijalankan dari menu, lisensi Ookla otomatis diterima via flag resmi.
 
+for _ui in /usr/local/sbin/ui /opt/autoxray/menu/ui "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")/ui"; do
+    [ -f "$_ui" ] && { . "$_ui"; break; }
+done
+type ui_header >/dev/null 2>&1 || { echo "Pustaka UI (ui) belum terpasang. Jalankan Update Menu."; exit 1; }
+
 clear
+printf '\n'
+ui_header "SPEEDTEST VPS" "Uji kecepatan internet dengan Speedtest by Ookla"
 SELF="$(readlink -f "$0" 2>/dev/null || echo "$0")"
 
 is_ookla_speedtest() {
@@ -26,10 +33,10 @@ run_ookla_speedtest() {
 
 install_ookla_speedtest() {
     export DEBIAN_FRONTEND=noninteractive
-    echo "Menginstall Speedtest by Ookla..."
+    ui_info "Memasang Speedtest by Ookla..."
     local log_file=/var/log/autoscript-speedtest-ookla.log
     local repo_script=/tmp/ookla-speedtest-install.sh
-    : > "$log_file"
+    : > "$log_file" 2>/dev/null || log_file=/tmp/autoscript-speedtest-ookla.log
 
     if ! apt-get install -y curl ca-certificates gnupg apt-transport-https >>"$log_file" 2>&1; then
         tail -n 15 "$log_file"
@@ -53,26 +60,39 @@ install_ookla_speedtest() {
 
 # Jalankan langsung jika Ookla CLI sudah ada.
 if run_ookla_speedtest; then
-    echo ""
-    read -n 1 -s -r -p "Tekan tombol apa saja untuk kembali ke menu..."
-    menu
-    exit 0
+    ui_pause "Tekan tombol apa saja untuk kembali ke menu..."
+    clear
+    exec menu
 fi
 
-install_ookla_speedtest
+if ! install_ookla_speedtest; then
+    clear
+    printf '\n'
+    ui_header "SPEEDTEST BELUM TERPASANG"
+    ui_err "Speedtest by Ookla belum berhasil dipasang."
+    ui_row "Jalankan manual bila perlu:"
+    ui_row "1. curl -fsSL https://packagecloud.io/install/repositories/ookla/speedtest-cli/script.deb.sh | bash"
+    ui_row "2. apt-get install -y speedtest"
+    ui_footer
+    ui_pause "Tekan tombol apa saja untuk kembali ke menu..."
+    clear
+    exec menu
+fi
 clear
 if run_ookla_speedtest; then
-    echo ""
-    read -n 1 -s -r -p "Tekan tombol apa saja untuk kembali ke menu..."
-    menu
-    exit 0
+    ui_pause "Tekan tombol apa saja untuk kembali ke menu..."
+    clear
+    exec menu
 fi
 
 clear
-echo "Speedtest by Ookla belum berhasil dipasang."
-echo "Silakan jalankan manual:"
-echo "  curl -fsSL https://packagecloud.io/install/repositories/ookla/speedtest-cli/script.deb.sh | bash"
-echo "  apt-get install -y speedtest"
-echo ""
-read -n 1 -s -r -p "Tekan tombol apa saja untuk kembali ke menu..."
-menu
+printf '\n'
+ui_header "SPEEDTEST BELUM TERPASANG"
+ui_err "Speedtest by Ookla belum berhasil dipasang."
+ui_row "Silakan jalankan manual:"
+ui_row "  curl -fsSL https://packagecloud.io/install/repositories/ookla/speedtest-cli/script.deb.sh | bash"
+ui_row "  apt-get install -y speedtest"
+ui_footer
+ui_pause "Tekan tombol apa saja untuk kembali ke menu..."
+clear
+exec menu

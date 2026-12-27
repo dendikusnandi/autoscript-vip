@@ -9,6 +9,12 @@ GRAY='\033[0;90m'
 BOLD='\033[1m'
 NC='\033[0m'
 
+# Palet cerah modern autoscript-vip (pustaka ui)
+for _ui in /usr/local/sbin/ui /opt/autoxray/menu/ui "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")/ui"; do
+    [ -f "$_ui" ] && { . "$_ui"; break; }
+done
+ui_legacy_init 2>/dev/null || true
+
 MAX="${1:-1}"
 LOG=""
 for f in /var/log/auth.log /var/log/secure; do

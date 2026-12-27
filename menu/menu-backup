@@ -1,75 +1,28 @@
 #!/bin/bash
+# Menu backup & restore data VPS.
 
-NC='\033[0;37m'
-PURPLE='\033[0;34m'
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-BIWhite='\033[1;97m'  
-red() { echo -e "\\033[31;1m${*}\\033[0m"; }
-clear
-clear
-
-function clean() {
-clear
-#!/bin/bash
-
-clear
-data=(`find /var/log/ -name '*.log'`);
-for log in "${data[@]}"
-do
-echo "$log clear"
-echo > $log
+for _ui in /usr/local/sbin/ui /opt/autoxray/menu/ui "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")/ui"; do
+    [ -f "$_ui" ] && { . "$_ui"; break; }
 done
-data=(`find /var/log/ -name '*.err'`);
-for log in "${data[@]}"
-do
-echo "$log clear"
-echo > $log
-done
-data=(`find /var/log/ -name 'mail.*'`);
-for log in "${data[@]}"
-do
-echo "$log clear"
-echo > $log
-done
-echo > /var/log/syslog
-echo > /var/log/btmp
-echo > /var/log/messages
-echo > /var/log/debug
-bcc=`date`
-echo ""
-echo "Successfully clean log at $bcc"
-sleep 0.5
-clear
-echo ""
+type ui_header >/dev/null 2>&1 || { echo "Pustaka UI (ui) belum terpasang. Jalankan Update Menu."; exit 1; }
 
-    read -n 1 -s -r -p "Press any key to back on menu" || exit 0
-    menu-backup
-    
-}
 clear
-echo -e "$PURPLE┌─────────────────────────────────────────────────┐${NC}"
-echo -e "$PURPLE│\e[1;97;101m               Menu Backup Data                  $PURPLE│$NC"
-echo -e "$PURPLE└─────────────────────────────────────────────────┘${NC}"
-echo -e " $PURPLE┌───────────────────────────────────────────────┐${NC}"
-echo -e "     ${GREEN}[${BIWhite}1${GREEN}] ${NC}Backup Data      "
-echo -e "     ${GREEN}[${BIWhite}2${GREEN}] ${NC}Restore Data     "
-echo -e "     ${GREEN}[${BIWhite}3${GREEN}] ${NC}Auto Backup Data      "
-echo -e "     ${GREEN}[${BIWhite}4${GREEN}] ${NC}Cleaner Data      "
-echo -e "     ${GREEN}[${BIWhite}0${GREEN}] Back To Menu     "
-echo -e " "
-echo -e "     \e[1;97;101m✶ Install by Dendi Kusnandi 083193730628 083193730628 ✶ ${NC} "
-echo -e " ${PURPLE}└──────────────────────────────────────────────┘${NC}"
-echo ""
-read -p " Select menu : " opt || exit 0
-echo -e ""
-case $opt in
-1) clear ; backup ;;
-2) clear ; restore ;;
-3) clear ; autobackup ;;
-4) clear ; clean ;;
-0) clear ; menu ;;
-x) exit ;;
-*) echo -e "" ; echo "Press any key to back on menu" ; sleep 1 ; menu ;;
+printf '\n'
+ui_header "MENU BACKUP DATA" "Cadangkan dan pulihkan konfigurasi VPS"
+ui_item 1 "Backup Data" "$UI_OK"
+ui_item 2 "Restore Data" "$UI_WARN"
+ui_item 3 "Auto Backup Data" "$UI_ACCENT2"
+ui_item 4 "Cleaner Log" "$UI_MUTED"
+ui_item 0 "Kembali ke Menu Utama"
+ui_footer "Dendi Kusnandi · 083193730628"
+
+ui_prompt "Pilih menu [0-4]" opt
+case "$opt" in
+1) clear; exec backup ;;
+2) clear; exec restore ;;
+3) clear; exec autobackup ;;
+4) clear; exec clearlog ;;
+0) clear; exec menu ;;
+x | X) exit 0 ;;
+*) clear; exec menu-backup ;;
 esac
-

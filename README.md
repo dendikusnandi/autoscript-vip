@@ -108,7 +108,7 @@ apt update -y && apt install -y wget curl ca-certificates && wget -q https://raw
 - 🚦 **Limit IP, Quota, & Speed** — Kontrol pemakaian user
 - 🔄 **Auto Reboot, Auto Delete Expired, & Auto Backup** (Lokal / Google Drive)
 - 🧠 **Swap Memory 1GB & BBR** — Optimasi RAM & jaringan
-- 🎨 **Custom Menu Color** — 25 tema warna menu utama
+- 🎨 **Custom Menu Color** — 8 preset tema cerah lewat `change-color` (opsi 11 COLOUR di menu utama), tersimpan di `/etc/autoscript-vip/menu-theme.conf`
 
 ---
 

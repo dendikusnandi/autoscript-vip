@@ -1,49 +1,80 @@
 #!/bin/bash
-# Update semua file menu autoscript-vip dari GitHub (fallback ke salinan lokal).
-BASE="${REPO:-https://raw.githubusercontent.com/dendikusnandi/autoscript-vip/main/}"
-C=$'\033[1;36m'; G=$'\033[1;32m'; Y=$'\033[1;33m'; R=$'\033[1;31m'; B=$'\033[1m'; D=$'\033[0;90m'; N=$'\033[0m'
+# Perbarui semua berkas menu dari GitHub autoscript-vip (fallback salinan lokal).
+
+for _ui in /usr/local/sbin/ui /opt/autoxray/menu/ui "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")/ui"; do
+    [ -f "$_ui" ] && { . "$_ui"; break; }
+done
+type ui_header >/dev/null 2>&1 || { echo "Pustaka UI (ui) belum terpasang."; exit 1; }
+
+REPO="https://raw.githubusercontent.com/dendikusnandi/autoscript-vip/main/menu"
+LOCAL_SRC="$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")"
+TARGETS=(/usr/local/sbin /opt/autoxray/menu)
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+MENU_FILES=(
+    ui menu addhost addssh addss addtr addvless addws asu autobackup autokill autoreboot
+    backup bw ceklim cekss cekssh cektr cekvless cekws change-color clearcache clearlog
+    delexp delss delssh deltr delvless delws fixcert kacuk kontol limitspeed lock m-deristaku
+    m-noob m-slowdns m-sshws m-ssws m-system m-trojan m-vless m-vmess member menu-backup prot
+    renewss renewssh renewtr renewvless renewws restart restore run sdo speedtest tendang
+    trial trialss trialtr trialvless trialws udepe unlock update-menu xp
+)
+
+fetch_menu() {
+    local name="$1" out="$TMP/$name"
+    if command -v wget >/dev/null 2>&1 && wget -q -T 15 --tries=1 -O "$out" "$REPO/$name" && [ -s "$out" ]; then
+        return 0
+    fi
+    if command -v curl >/dev/null 2>&1 && curl -fsSL --connect-timeout 15 --max-time 60 -o "$out" "$REPO/$name" && [ -s "$out" ]; then
+        return 0
+    fi
+    rm -f "$out"
+    return 1
+}
 
 clear
-echo
-echo " $C╭────────────────────────────────────────────────────────────╮$N"
-echo " $C│$N ${B}UPDATE MENU AUTOSCRIPT${N}                                     $C│$N"
-echo " $C├────────────────────────────────────────────────────────────┤$N"
-MENU_FILES="addhost addss addssh addtr addvless addws asu autobackup autokill autoreboot backup bw ceklim cekss cekssh cektr cekvless cekws change-color clearcache clearlog delexp delss delssh deltr delvless delws fixcert kacuk kontol limitspeed lock m-deristaku m-noob m-slowdns m-sshws m-ssws m-system m-trojan m-vless m-vmess member menu menu-backup prot renewss renewssh renewtr renewvless renewws restart restore run sdo speedtest tendang trial trialss trialtr trialvless trialws udepe ui unlock update-menu xp"
+printf '\n'
+ui_header "UPDATE MENU AUTOSCRIPT-VIP" "Sinkron dari GitHub · fallback salinan lokal"
+ui_kv "Sumber" "github.com/dendikusnandi/autoscript-vip"
+ui_kv "Total menu" "${#MENU_FILES[@]} file"
+ui_sep
+ui_title "Memproses menu..."
 
-mkdir -p /usr/local/sbin /opt/autoxray/menu
 ok=0; lokal=0; gagal=0
-TMP=$(mktemp)
-for file in $MENU_FILES; do
-    unduh=0
-    if command -v wget >/dev/null 2>&1; then
-        wget -q --timeout=20 --tries=2 -O "$TMP" "${BASE}menu/$file" && [ -s "$TMP" ] && unduh=1
-    elif command -v curl >/dev/null 2>&1; then
-        curl -fsSL --max-time 20 "${BASE}menu/$file" -o "$TMP" && [ -s "$TMP" ] && unduh=1
-    fi
-    if [ "$unduh" = "1" ]; then
-        install -m 755 "$TMP" "/usr/local/sbin/$file"
-        install -m 755 "$TMP" "/opt/autoxray/menu/$file"
+gagal_list=()
+
+for name in "${MENU_FILES[@]}"; do
+    src="$TMP/$name"
+    if fetch_menu "$name"; then
         ok=$((ok + 1))
+    elif [ -f "$LOCAL_SRC/$name" ] && [ "$LOCAL_SRC/$name" != "$TMP/$name" ]; then
+        cp "$LOCAL_SRC/$name" "$src"
+        lokal=$((lokal + 1))
     else
-        src=""
-        [ -s "/opt/autoxray/menu/$file" ] && src="/opt/autoxray/menu/$file"
-        [ -z "$src" ] && [ -s "/usr/local/sbin/$file" ] && src="/usr/local/sbin/$file"
-        if [ -n "$src" ]; then
-            install -m 755 "$src" "/usr/local/sbin/$file"
-            install -m 755 "$src" "/opt/autoxray/menu/$file"
-            lokal=$((lokal + 1))
-        else
-            gagal=$((gagal + 1))
-        fi
+        gagal=$((gagal + 1))
+        gagal_list+=("$name")
+        continue
     fi
+    for dir in "${TARGETS[@]}"; do
+        [ -d "$dir" ] || mkdir -p "$dir"
+        cp "$src" "$dir/$name" 2>/dev/null && chmod +x "$dir/$name" 2>/dev/null
+    done
 done
-rm -f "$TMP"
-printf " $C│$N %s%-58s%s $C│$N\n" "$G" " Diperbarui dari GitHub : $ok file" "$N"
-printf " $C│$N %s%-58s%s $C│$N\n" "$Y" " Memakai salinan lokal  : $lokal file" "$N"
-[ "$gagal" -gt 0 ] && printf " $C│$N %s%-58s%s $C│$N\n" "$R" " Gagal                  : $gagal file" "$N"
-printf " $C├────────────────────────────────────────────────────────────┤$N\n"
-printf " $C│$N %s%-58s%s $C│$N\n" "$D" " Menu dipasang di /usr/local/sbin dan /opt/autoxray/menu" "$N"
-echo " $C╰────────────────────────────────────────────────────────────╯$N"
-echo
-sleep 1
+
+clear
+printf '\n'
+ui_header "HASIL UPDATE MENU"
+ui_kv "Dari GitHub" "$ok file" "$UI_OK"
+ui_kv "Salinan lokal" "$lokal file" "$UI_WARN"
+ui_kv "Gagal" "$gagal file" "$( [ "$gagal" = 0 ] && echo "$UI_OK" || echo "$UI_ERR" )"
+ui_kv "Lokasi" "/usr/local/sbin · /opt/autoxray/menu"
+if [ "$gagal" -gt 0 ]; then
+    ui_sep
+    ui_row "Menu gagal: ${gagal_list[*]:0:40}"
+fi
+ui_footer "Semua menu memakai tema: ${UI_THEME_NAME:-Biru Presisi}"
+
+ui_pause "Tekan tombol apa saja untuk kembali ke menu..."
+clear
 exec menu

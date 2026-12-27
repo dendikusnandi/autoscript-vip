@@ -2,6 +2,12 @@
 RED="\033[31m"
 YELLOW="\033[33m"
 NC='\e[0m'
+
+# Palet cerah modern autoscript-vip (pustaka ui)
+for _ui in /usr/local/sbin/ui /opt/autoxray/menu/ui "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")/ui"; do
+    [ -f "$_ui" ] && { . "$_ui"; break; }
+done
+ui_legacy_init 2>/dev/null || true
 GREEN='\033[0;32m'
 ORANGE='\033[33m'
 NCA='\033[00m'

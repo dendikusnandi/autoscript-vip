@@ -7,15 +7,6 @@ type ui_header >/dev/null 2>&1 || { echo "Pustaka UI (ui) belum terpasang. Jalan
 
 clear
 
-# Warna teks dari menu Colour (bila ada)
-COLOR_CONF="/etc/autoscript-vip/menu-color.conf"
-if [ -f "$COLOR_CONF" ]; then
-    . "$COLOR_CONF"
-fi
-UI_C="${NC:-$UI_C}"
-UI_Y="${YELL:-$UI_Y}"
-p="${p:-$UI_RST}"
-
 is_active() { systemctl is-active --quiet "$1" 2>/dev/null; }
 
 plain_state() {
@@ -25,12 +16,16 @@ plain_state() {
     done
     echo "ERR"
 }
+
+# Satu sel status layanan (lebar 27 kolom) dengan badge berwarna
 svc_cell() {
-    local name="$1" state="$2" plain color
-    plain=$(printf '%-10s : %-3s' "$name" "$state")
-    if [ "$state" = "ON" ]; then color="$UI_G"; else color="$UI_R"; fi
-    printf '%b%-27s%b' "$color" "$plain" "$UI_RST"
+    local name="$1" state="$2" color plain pad
+    plain=$(printf '%-10s : ● %-4s' "$name" "$state")
+    pad=$((27 - ${#plain}))
+    if [ "$state" = "ON" ]; then color="$UI_OK"; else color="$UI_ERR"; fi
+    printf '%s%s%s%*s' "$color" "$plain" "$UI_RST" "$pad" ""
 }
+
 status_ssh=$(plain_state ssh sshd)
 status_dropbear=$(plain_state dropbear)
 status_haproxy=$(plain_state haproxy)
@@ -66,7 +61,7 @@ else
 fi
 
 printf '\n'
-ui_header "AUTOSCRIPT MULTIPORT" "GitHub: dendikusnandi/autoscript-vip"
+ui_header "AUTOSCRIPT-VIP" "Panel Kontrol VPS · dendikusnandi/autoscript-vip"
 ui_kv "Sistem" "$MODEL"
 ui_kv "Core" "$CORE core"
 ui_kv "RAM" "$uram / $tram MB terpakai"
@@ -79,32 +74,32 @@ ui_footer "Dendi Kusnandi · 083193730628"
 
 echo
 ui_header "STATUS LAYANAN"
-printf ' %s│%s  %s  %s  %s│%s\n' "$UI_C" "$UI_RST" "$(svc_cell SSH "$status_ssh")" "$(svc_cell Dropbear "$status_dropbear")" "$UI_C" "$UI_RST"
-printf ' %s│%s  %s  %s  %s│%s\n' "$UI_C" "$UI_RST" "$(svc_cell Nginx "$status_nginx")" "$(svc_cell Haproxy "$status_haproxy")" "$UI_C" "$UI_RST"
-printf ' %s│%s  %s  %s  %s│%s\n' "$UI_C" "$UI_RST" "$(svc_cell Xray "$status_xray")" "$(svc_cell WS-ePro "$status_ws_epro")" "$UI_C" "$UI_RST"
-printf ' %s│%s  %s  %s  %s│%s\n' "$UI_C" "$UI_RST" "$(svc_cell UDP "$status_udp")" "$(svc_cell NoobzVPN "$noobz")" "$UI_C" "$UI_RST"
+printf ' %s│%s  %s  %s  %s│%s\n' "$UI_BORDER" "$UI_ACCENT" "$(svc_cell SSH "$status_ssh")" "$(svc_cell Dropbear "$status_dropbear")" "$UI_BORDER" "$UI_RST"
+printf ' %s│%s  %s  %s  %s│%s\n' "$UI_BORDER" "$UI_ACCENT" "$(svc_cell Nginx "$status_nginx")" "$(svc_cell Haproxy "$status_haproxy")" "$UI_BORDER" "$UI_RST"
+printf ' %s│%s  %s  %s  %s│%s\n' "$UI_BORDER" "$UI_ACCENT" "$(svc_cell Xray "$status_xray")" "$(svc_cell WS-ePro "$status_ws_epro")" "$UI_BORDER" "$UI_RST"
+printf ' %s│%s  %s  %s  %s│%s\n' "$UI_BORDER" "$UI_ACCENT" "$(svc_cell UDP "$status_udp")" "$(svc_cell NoobzVPN "$noobz")" "$UI_BORDER" "$UI_RST"
 ui_footer
 
 echo
 ui_header "INFORMASI AKUN"
-ui_row "$(printf ' %-18s : %-6s %-18s : %s' "SSH/OPENVPN/UDP" "$SSH_AKUN" "VMESS/WS/GRPC" "$vma")"
-ui_row "$(printf ' %-18s : %-6s %-18s : %s' "VLESS/WS/GRPC" "$vla" "TROJAN/WS/GRPC" "$trb")"
-ui_row "$(printf ' %-18s : %s' "SHADOW/WS/GRPC" "$ssa")"
+ui_row "$(printf ' %-17s : %-5s  %-17s : %s' "SSH/OPENVPN/UDP" "$SSH_AKUN" "VMESS/WS/GRPC" "$vma")"
+ui_row "$(printf ' %-17s : %-5s  %-17s : %s' "VLESS/WS/GRPC" "$vla" "TROJAN/WS/GRPC" "$trb")"
+ui_row "$(printf ' %-17s : %s' "SHADOW/WS/GRPC" "$ssa")"
 ui_footer
 
 echo
-ui_header "MENU UTAMA"
-ui_row "$(printf '%-28s%-28s' '  [01] SSH MENU' '  [12] UPDATE MENU')"
-ui_row "$(printf '%-28s%-28s' '  [02] VMESS MENU' '  [13] RUNNING')"
-ui_row "$(printf '%-28s%-28s' '  [03] VLESS MENU' '  [14] INFO PORT')"
-ui_row "$(printf '%-28s%-28s' '  [04] TROJAN MENU' '  [15] SLOWDNS MENU')"
-ui_row "$(printf '%-28s%-28s' '  [05] AKUN NOOBZVPN' '  [16] CHANGE DOMAIN')"
-ui_row "$(printf '%-28s%-28s' '  [06] SS - LIBEV' '  [17] FIX CRT DOMAIN')"
-ui_row "$(printf '%-28s%-28s' '  [07] INSTALL UDP' '  [18] CHANGE BANNER')"
-ui_row "$(printf '%-28s%-28s' '  [08] BCKP/RSTR' '  [19] RESTART BANNER')"
-ui_row "$(printf '%-28s%-28s' '  [09] GOTOP X RAM' '  [20] SPEEDTEST')"
-ui_row "$(printf '%-28s%-28s' '  [10] RESTART ALL' '  [21] EKSTRAK MENU')"
-ui_row "$(printf '%-28s%-28s' '  [11] COLOUR' '  [22] DERISTAKU')"
+ui_header "MENU UTAMA" "Tema: ${UI_THEME_NAME:-Biru Presisi}"
+ui_item2 01 "SSH MENU" 12 "UPDATE MENU"
+ui_item2 02 "VMESS MENU" 13 "RUNNING"
+ui_item2 03 "VLESS MENU" 14 "INFO PORT"
+ui_item2 04 "TROJAN MENU" 15 "SLOWDNS MENU"
+ui_item2 05 "AKUN NOOBZVPN" 16 "CHANGE DOMAIN"
+ui_item2 06 "SS - LIBEV" 17 "FIX CRT DOMAIN"
+ui_item2 07 "INSTALL UDP" 18 "CHANGE BANNER"
+ui_item2 08 "BCKP/RSTR" 19 "RESTART BANNER"
+ui_item2 09 "GOTOP X RAM" 20 "SPEEDTEST"
+ui_item2 10 "RESTART ALL" 21 "EKSTRAK MENU"
+ui_item2 11 "COLOUR" 22 "DERISTAKU"
 ui_footer "Pilih 0 / x untuk keluar"
 
 ui_prompt "Pilihan [1-22]" opt

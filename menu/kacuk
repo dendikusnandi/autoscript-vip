@@ -12,6 +12,12 @@ YELLOW="\033[33m"
 BLUE="\033[36m"
 FONT="\033[0m"
 GREENBG="\033[42;37m"
+
+# Palet cerah modern autoscript-vip (pustaka ui)
+for _ui in /usr/local/sbin/ui /opt/autoxray/menu/ui "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")/ui"; do
+    [ -f "$_ui" ] && { . "$_ui"; break; }
+done
+ui_legacy_init 2>/dev/null || true
 nama=$(cat /etc/xray/username)
 print_rainbow() {
     local text="$1"

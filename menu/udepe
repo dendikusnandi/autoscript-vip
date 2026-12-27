@@ -1,24 +1,61 @@
 #!/bin/bash
+# Pasang layanan UDP Custom (ePro Dev. Team).
 
-cd
+for _ui in /usr/local/sbin/ui /opt/autoxray/menu/ui "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")/ui"; do
+    [ -f "$_ui" ] && { . "$_ui"; break; }
+done
+type ui_header >/dev/null 2>&1 || { echo "Pustaka UI (ui) belum terpasang. Jalankan Update Menu."; exit 1; }
+
+EXCLUDE="${1:-}"
+TMP_COOKIE=$(mktemp)
+
+clear
+printf '\n'
+ui_header "INSTALL UDP CUSTOM" "Layanan UDP tunnel untuk game & Call"
+ui_kv "Zona waktu" "Asia/Jakarta (GMT+7)"
+[ -n "$EXCLUDE" ] && ui_kv "Exclude port" "$EXCLUDE"
+ui_footer
+
+# change to time GMT+7
+ln -fs /usr/share/zoneinfo/Asia/Jakarta /etc/localtime
+
 rm -rf /etc/udp
 mkdir -p /etc/udp
 
-# change to time GMT+7
-echo "change to time GMT+7"
-ln -fs /usr/share/zoneinfo/Asia/Jakarta /etc/localtime
+download_gdrive() {
+    local id="$1" out="$2" confirm
+    confirm=$(wget --quiet --save-cookies "$TMP_COOKIE" --keep-session-cookies --no-check-certificate \
+        "https://docs.google.com/uc?export=download&id=$id" -O- 2>/dev/null | sed -rn 's/.*confirm=([0-9A-Za-z_]+).*/\1\n/p')
+    wget -q --show-progress --load-cookies "$TMP_COOKIE" \
+        "https://docs.google.com/uc?export=download&confirm=$confirm&id=$id" -O "$out" 2>/dev/null
+    [ -s "$out" ]
+}
 
-# install udp-custom
-echo downloading udp-custom
-wget -q --show-progress --load-cookies /tmp/cookies.txt "https://docs.google.com/uc?export=download&confirm=$(wget --quiet --save-cookies /tmp/cookies.txt --keep-session-cookies --no-check-certificate 'https://docs.google.com/uc?export=download&id=1ixz82G_ruRBnEEp4vLPNF2KZ1k8UfrkV' -O- | sed -rn 's/.*confirm=([0-9A-Za-z_]+).*/\1\n/p')&id=1ixz82G_ruRBnEEp4vLPNF2KZ1k8UfrkV" -O /etc/udp/udp-custom && rm -rf /tmp/cookies.txt
-chmod +x /etc/udp/udp-custom
+ui_info "Mengunduh udp-custom..."
+if download_gdrive "1ixz82G_ruRBnEEp4vLPNF2KZ1k8UfrkV" /etc/udp/udp-custom; then
+    chmod +x /etc/udp/udp-custom
+    ui_ok "udp-custom berhasil diunduh."
+else
+    ui_err "Gagal mengunduh udp-custom. Periksa koneksi lalu ulangi."
+    rm -f "$TMP_COOKIE"
+    ui_pause
+    clear; exec menu
+fi
 
-echo downloading default config
-wget -q --show-progress --load-cookies /tmp/cookies.txt "https://docs.google.com/uc?export=download&confirm=$(wget --quiet --save-cookies /tmp/cookies.txt --keep-session-cookies --no-check-certificate 'https://docs.google.com/uc?export=download&id=1klXTiKGUd2Cs5cBnH3eK2Q1w50Yx3jbf' -O- | sed -rn 's/.*confirm=([0-9A-Za-z_]+).*/\1\n/p')&id=1klXTiKGUd2Cs5cBnH3eK2Q1w50Yx3jbf" -O /etc/udp/config.json && rm -rf /tmp/cookies.txt
-chmod 644 /etc/udp/config.json
+ui_info "Mengunduh konfigurasi bawaan..."
+if download_gdrive "1klXTiKGUd2Cs5cBnH3eK2Q1w50Yx3jbf" /etc/udp/config.json; then
+    chmod 644 /etc/udp/config.json
+    ui_ok "Konfigurasi udp-custom berhasil diunduh."
+else
+    ui_err "Gagal mengunduh config.json. Periksa koneksi lalu ulangi."
+    rm -f "$TMP_COOKIE"
+    ui_pause
+    clear; exec menu
+fi
+rm -f "$TMP_COOKIE"
 
-if [ -z "$1" ]; then
-cat <<EOF > /etc/systemd/system/udp-custom.service
+if [ -z "$EXCLUDE" ]; then
+    cat <<EOF > /etc/systemd/system/udp-custom.service
 [Unit]
 Description=UDP Custom by ePro Dev. Team
 
@@ -34,14 +71,14 @@ RestartSec=2s
 WantedBy=default.target
 EOF
 else
-cat <<EOF > /etc/systemd/system/udp-custom.service
+    cat <<EOF > /etc/systemd/system/udp-custom.service
 [Unit]
 Description=UDP Custom by ePro Dev. Team
 
 [Service]
 User=root
 Type=simple
-ExecStart=/etc/udp/udp-custom server -exclude $1
+ExecStart=/etc/udp/udp-custom server -exclude $EXCLUDE
 WorkingDirectory=/etc/udp/
 Restart=always
 RestartSec=2s
@@ -51,11 +88,13 @@ WantedBy=default.target
 EOF
 fi
 
-echo start service udp-custom
-systemctl start udp-custom &>/dev/null
-
-echo enable service udp-custom
+systemctl daemon-reload 2>/dev/null
 systemctl enable udp-custom &>/dev/null
-
-echo restart service udp-custom
-systemctl restart udp-custom &>/dev/null
+if systemctl restart udp-custom &>/dev/null; then
+    ui_ok "Service udp-custom aktif dan otomatis jalan saat boot."
+else
+    ui_err "Service udp-custom gagal dijalankan. Cek: journalctl -u udp-custom"
+fi
+ui_pause "Tekan tombol apa saja untuk kembali ke menu..."
+clear
+exec menu

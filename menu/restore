@@ -1,49 +1,65 @@
 #!/bin/bash
-# ==========================================
-# Color
-RED='\033[0;31m'
-NC='\033[0m'
-GREEN='\033[0;32m'
-ORANGE='\033[0;33m'
-BLUE='\033[0;34m'
-PURPLE='\033[0;35m'
-CYAN='\033[0;36m'
-LIGHT='\033[0;37m'
-clear
-function notif_restore() {
-    green "Notif AddHost Tele"
-    sleep 2
-URL="$URL"
-TEXT="
-<code>◇━━━━━━━━━━━━━━◇</code>
-<b>  ⚠️ RESTORE NOTIF⚠️</b>
-<b>     Detail Restore VPS</b>
-<code>◇━━━━━━━━━━━━━━◇</code>
-<code>Restore Vps Done</code>
-<code>◇━━━━━━━━━━━━━━◇</code>
-"
-}
-# ==========================================
-# Getting
-clear
-echo "Silahkan Masukin Link Backupnya"
-read -rp "Link File: " -e url
-wget -O backup.zip "$url"
-unzip backup.zip
-rm -f backup.zip
-sleep 1
-echo Start Restore
-cd /root/backup
-cp passwd /etc/
-cp group /etc/
-cp shadow /etc/
-cp gshadow /etc/
-cp -r kyt /var/lib/
-cp -r xray /etc/
-cp -r html /var/www/
-cp crontab /etc/
+# Pulihkan konfigurasi VPS dari arsip backup (link Google Drive).
 
-notif_restore
+for _ui in /usr/local/sbin/ui /opt/autoxray/menu/ui "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")/ui"; do
+    [ -f "$_ui" ] && { . "$_ui"; break; }
+done
+type ui_header >/dev/null 2>&1 || { echo "Pustaka UI (ui) belum terpasang. Jalankan Update Menu."; exit 1; }
+
+clear
+printf '\n'
+ui_header "RESTORE DATA VPS" "Pulihkan passwd, group, xray, dan web dari backup"
+ui_row "Tempel link file backup (.zip) dari Google Drive."
+ui_footer
+
+ui_ask "Link backup" url
+if [ -z "$url" ] || ! echo "$url" | grep -qE '^https?://'; then
+    ui_err "Link tidak valid. Harus diawali http:// atau https://"
+    ui_pause
+    clear; exec menu-backup
+fi
+
+ui_info "Mengunduh arsip backup..."
+if ! wget -q --show-progress -O /root/backup.zip "$url" || [ ! -s /root/backup.zip ]; then
+    rm -f /root/backup.zip
+    ui_err "Gagal mengunduh arsip. Cek link dan koneksi internet."
+    ui_pause
+    clear; exec menu-backup
+fi
+
+ui_info "Mengekstrak arsip..."
+if ! unzip -oq /root/backup.zip -d /root/; then
+    rm -f /root/backup.zip
+    ui_err "Gagal mengekstrak arsip (file rusak / bukan zip)."
+    ui_pause
+    clear; exec menu-backup
+fi
+rm -f /root/backup.zip
+
+if [ ! -d /root/backup ]; then
+    ui_err "Folder backup tidak ditemukan di dalam arsip."
+    ui_pause
+    clear; exec menu-backup
+fi
+
+cd /root/backup || { clear; exec menu-backup; }
+for f in passwd group shadow gshadow crontab; do
+    [ -f "$f" ] && cp "$f" /etc/
+done
+[ -d kyt ] && cp -r kyt /var/lib/
+[ -d xray ] && cp -r xray /etc/
+[ -d html ] && cp -r html /var/www/
+
 rm -rf /root/backup
-rm -f backup.zip
-echo ""
+
+clear
+printf '\n'
+ui_header "RESTORE SELESAI"
+ui_kv "Status" "Berhasil dipulihkan" "$UI_OK"
+ui_kv "Sumber" "${url:0:41}"
+ui_footer
+ui_ok "Konfigurasi VPS sudah dikembalikan dari backup."
+ui_warn "Restart layanan VPN bila perubahan belum aktif: menu 10 (Restart All)."
+ui_pause "Tekan tombol apa saja untuk kembali ke menu..."
+clear
+exec menu-backup

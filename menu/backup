@@ -1,77 +1,92 @@
 #!/bin/bash
-# ==========================================
-# Getting
+# Backup data VPS ke Google Drive melalui rclone.
+
+for _ui in /usr/local/sbin/ui /opt/autoxray/menu/ui "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")/ui"; do
+    [ -f "$_ui" ] && { . "$_ui"; break; }
+done
+type ui_header >/dev/null 2>&1 || { echo "Pustaka UI (ui) belum terpasang. Jalankan Update Menu."; exit 1; }
+
 clear
-IP=$(curl -sS ipv4.icanhazip.com)
-domain=$(cat /etc/xray/domain)
+printf '\n'
+ui_header "BACKUP DATA VPS" "Arsip konfigurasi dikirim ke Google Drive (rclone)"
+
+IP=$(curl -s --max-time 5 ipv4.icanhazip.com 2>/dev/null | tr -d '\r\n ')
+[ -n "$IP" ] || IP=$(hostname -I 2>/dev/null | awk '{print $1}')
+domain=$(cat /etc/xray/domain 2>/dev/null)
 date=$(date +"%Y-%m-%d")
-clear
-email=$(cat /root/email)
-if [[ "$email" = "" ]]; then
-clear
-echo "Masukkan Email Untuk Menerima Backup"
-echo -e ""
-echo -e "\033[1;93m_____________________________________________________\033[0m" | tee -a /etc/user-create/user.log
-read -rp "Input Your Email : " -e email
-echo -e "\033[1;93m_____________________________________________________\033[0m" | tee -a /etc/user-create/user.log
-cat <<EOF>>/root/email
-$email
+
+if ! command -v rclone >/dev/null 2>&1; then
+    ui_err "rclone belum terpasang. Pasang dulu: apt install rclone"
+    ui_pause
+    clear; exec menu-backup
+fi
+if ! rclone listremotes 2>/dev/null | grep -q '^dr:'; then
+    ui_err "Remote 'dr' pada rclone belum dikonfigurasi (rclone config)."
+    ui_pause
+    clear; exec menu-backup
+fi
+
+email=$(cat /root/email 2>/dev/null | head -n1)
+if [ -z "$email" ]; then
+    ui_row "Masukkan email tujuan notifikasi backup."
+    ui_ask "Email" email
+    [ -n "$email" ] && printf '%s\n' "$email" > /root/email
+fi
+
+ui_info "Menyiapkan arsip backup..."
+sleep 1
+
+rm -rf /root/backup
+mkdir -p /root/backup
+for item in passwd group shadow gshadow crontab; do
+    [ -f "/etc/$item" ] && cp "/etc/$item" /root/backup/
+done
+[ -d /var/lib/kyt ] && cp -r /var/lib/kyt /root/backup/kyt
+[ -d /etc/xray ] && cp -r /etc/xray /root/backup/xray
+[ -d /var/www/html ] && cp -r /var/www/html /root/backup/html
+
+(
+    cd /root || exit 1
+    zip -rq "$IP-$date.zip" backup
+)
+if [ ! -f "/root/$IP-$date.zip" ]; then
+    ui_err "Gagal membuat arsip zip."
+    ui_pause
+    clear; exec menu-backup
+fi
+
+if ! rclone copy "/root/$IP-$date.zip" dr:backup/ 2>/dev/null; then
+    ui_err "Gagal mengunggah arsip ke Google Drive (cek koneksi / rclone)."
+    ui_pause
+    clear; exec menu-backup
+fi
+url=$(rclone link dr:backup/"$IP-$date.zip" 2>/dev/null)
+id=$(echo "$url" | grep '^https' | cut -d'=' -f2)
+link="https://drive.google.com/u/4/uc?id=${id}&export=download"
+
+if [ -n "$email" ] && command -v mail >/dev/null 2>&1; then
+    mail -s "Backup Data" "$email" <<EOF
+Detail Backup
+==================================
+IP VPS        : $IP
+Link Backup   : $link
+Tanggal       : $date
+==================================
 EOF
 fi
+
+rm -rf /root/backup "/root/$IP-$date.zip"
+
 clear
-echo -e "\033[1;93m_____________________________________________________\033[0m" | tee -a /etc/user-create/user.log
-echo -e "\033[1;92mWait Backup Procces.......\033[0m"
-echo -e "\033[1;93m_____________________________________________________\033[0m" | tee -a /etc/user-create/user.log
-rm -rf /root/backup
-mkdir /root/backup
-cp /etc/passwd backup/
-cp /etc/group backup/
-cp /etc/shadow backup/
-cp /etc/gshadow backup/
-cp /etc/crontab backup/
-cp -r /var/lib/kyt/ backup/kyt 
-cp -r /etc/xray backup/xray
-cp -r /var/www/html/ backup/html
-cd /root
-zip -r $IP-$date.zip backup > /dev/null 2>&1
-rclone copy /root/$IP-$date.zip dr:backup/
-url=$(rclone link dr:backup/$IP-$date.zip)
-id=(`echo $url | grep '^https' | cut -d'=' -f2`)
-link="https://drive.google.com/u/4/uc?id=${id}&export=download"
-echo -e "
-Detail Backup 
-==================================
-IP VPS        : $IP
-Link Backup   : $link
-Tanggal       : $date
-==================================
-" | mail -s "Backup Data" $email
-rm -rf /root/backup
-rm -r /root/$IP-$date.zip
+printf '\n'
+ui_header "BACKUP SELESAI"
+ui_kv "IP VPS" "${IP:--}"
+ui_kv "Domain" "${domain:--}"
+ui_kv "Tanggal" "$date"
+ui_kv "Link" "${link:0:41}" "$UI_OK"
+ui_footer
+[ -n "$email" ] && ui_ok "Link backup dikirim ke email: $email"
+ui_warn "Simpan link di atas untuk restore di VPS baru."
+ui_pause "Tekan tombol apa saja untuk kembali ke menu..."
 clear
-URL="$URL"
-TEXT="
-<code>◇━━━━━━━━━━━━━━◇</code>
-<b>   ⚠️BACKUP NOTIF⚠️</b>
-<b>     Detail Backup VPS</b>
-<code>◇━━━━━━━━━━━━━━◇</code>
-<b>IP VPS  :</b> <code>${IP} </code>
-<b>DOMAIN :</b> <code>${domain}</code>
-<b>Tanggal : $date</b>
-<code>◇━━━━━━━━━━━━━━◇</code>
-<b>Link Backup   :</b> $link
-<code>◇━━━━━━━━━━━━━━◇</code>
-<code>Silahkan copy Link dan restore di VPS baru</code>
-"
-echo ""
-clear
-echo -e "
-Detail Backup 
-==================================
-IP VPS        : $IP
-Link Backup   : $link
-Tanggal       : $date
-==================================
-"
-echo "Silahkan copy Link dan restore di VPS baru"
-echo ""
+exec menu-backup

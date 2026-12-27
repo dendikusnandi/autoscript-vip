@@ -3,13 +3,11 @@
 # Fokus: pengaturan panel (domain, token Cloudflare, password, service, log, cek server).
 # Kelola PM2, mapping port & subdomain aplikasi lewat panel web.
 
-C='\033[0;36m'
-GREEN='\033[0;32m'
-RED='\033[0;31m'
-YELLOW='\033[1;33m'
-BOLD='\033[1m'
-GRAY='\033[0;90m'
-NC='\033[0m'
+for _ui in /usr/local/sbin/ui /opt/autoxray/menu/ui "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")/ui"; do
+    [ -f "$_ui" ] && { . "$_ui"; break; }
+done
+type ui_header >/dev/null 2>&1 || { echo "Pustaka UI (ui) belum terpasang. Jalankan Update Menu."; exit 1; }
+ui_legacy_init 2>/dev/null || true
 
 ENV_FILE="${DERISTAKU_ENV_FILE:-/etc/deristaku/deristaku.env}"
 SRC_DIR="/root/deristaku-src"

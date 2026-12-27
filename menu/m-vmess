@@ -11,6 +11,7 @@ GREEN='\033[0;32m'
 RED='\033[0;31m'
 BIWhite='\033[1;97m'  
 red() { echo -e "\\033[31;1m${*}\\033[0m"; }
+ui_legacy_init 2>/dev/null || true
 
 clear
 clear

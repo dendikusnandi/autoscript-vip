@@ -1,38 +1,41 @@
 #!/bin/bash
-# ==========================================
-# Color
-RED='\033[0;31m'
-NC='\033[0m'
-GREEN='\033[0;32m'
-ORANGE='\033[0;33m'
-BLUE='\033[0;34m'
-PURPLE='\033[0;35m'
-CYAN='\033[0;36m'
-LIGHT='\033[0;37m'
-# ==========================================
-data=(`find /var/log/ -name *.log`);
-for log in "${data[@]}"
-do
-echo "$log clear"
-echo > $log
+# Bersihkan file log di /var/log (dipanggil cron tiap 20 menit & dari menu Backup).
+
+for _ui in /usr/local/sbin/ui /opt/autoxray/menu/ui "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")/ui"; do
+    [ -f "$_ui" ] && { . "$_ui"; break; }
 done
-data=(`find /var/log/ -name *.err`);
-for log in "${data[@]}"
-do
-echo "$log clear"
-echo > $log
+type ui_header >/dev/null 2>&1 || { echo "Pustaka UI (ui) belum terpasang. Jalankan Update Menu."; exit 1; }
+
+INTERACTIVE=0
+[ -t 0 ] && [ -t 1 ] && INTERACTIVE=1
+
+if [ "$(id -u)" != "0" ]; then
+    ui_err "Menu ini perlu akses root (jalankan sebagai root)."
+    [ "$INTERACTIVE" = 1 ] && { ui_pause; clear; exec menu; }
+    exit 1
+fi
+
+[ "$INTERACTIVE" = 1 ] && { clear; printf '\n'; ui_header "BERSIHKAN LOG" "Kosongkan file log di /var/log"; }
+
+count=0
+while IFS= read -r -d '' log; do
+    if : > "$log" 2>/dev/null; then
+        count=$((count + 1))
+    fi
+done < <(find /var/log -maxdepth 3 -type f \( -name '*.log' -o -name '*.err' -o -name 'mail.*' \) -print0 2>/dev/null)
+
+for log in /var/log/syslog /var/log/btmp /var/log/messages /var/log/debug; do
+    if [ -f "$log" ] && : > "$log" 2>/dev/null; then
+        count=$((count + 1))
+    fi
 done
-data=(`find /var/log/ -name mail.*`);
-for log in "${data[@]}"
-do
-echo "$log clear"
-echo > $log
-done
-echo > /var/log/syslog
-echo > /var/log/btmp
-echo > /var/log/messages
-echo > /var/log/debug
-echo -e ""
-notif_clearlog
-echo -e " ${GREEN} Clear Log Berhasil ${NC}"
-echo ""
+
+if [ "$INTERACTIVE" = 1 ]; then
+    ui_ok "Clear log berhasil."
+    ui_kv "File dikosongkan" "$count file" "$UI_OK"
+    ui_footer
+    ui_pause "Tekan tombol apa saja untuk kembali ke menu..."
+    clear
+    exec menu
+fi
+printf 'Clear log berhasil: %s file\n' "$count"
