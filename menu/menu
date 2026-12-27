@@ -123,12 +123,13 @@ printf " ${NC} │ %b%-18s${NC}│ %b%-18s${NC}│ %b%-19s${NC}│\n" "$p" "[04]
 printf " ${NC} │ %b%-18s${NC}│ %b%-18s${NC}│ %b%-19s${NC}│\n" "$p" "[05] AKUN NOOBZVPN" "$p" "[12] UPDATE MENU"  "$p" "[20] SPEEDTEST"
 printf " ${NC} │ %b%-18s${NC}│ %b%-18s${NC}│ %b%-19s${NC}│\n" "$p" "[06] SS - LIBEV"    "$p" "[13] RUNNING"      "$p" "[21] EKSTRAK MENU"
 printf " ${NC} │ %b%-18s${NC}│ %b%-18s${NC}│ %b%-19s${NC}│\n" "$p" "[07] INSTALL UDP"   "$p" "[14] INFO PORT"    "$p" "[15] SLOWDNS MENU"
+printf " ${NC} │ %b%-18s${NC}│ %b%-18s${NC}│ %b%-19s${NC}│\n" "$p" "[22] DERISTA PANEL" "$p" ""                 "$p" ""
 echo -e " ${NC} ╰════════════════════════════════════════════════════════════╯"
 echo -e " ${NC} ╭════════════════════════════════════════════════════════════╮"
 echo -e " ${NC} │\033[0;37m Script Version $YELL= \033[0;37m LIFETIME - Dendi Kusnandi 083193730628 "
 echo -e " ${NC} ╰════════════════════════════════════════════════════════════╯\033[0;37m"
 echo -e " "
-read -p "  Options [ 1 - 21 ] ❱❱❱ " opt || exit 0
+read -p "  Options [ 1 - 22 ] ❱❱❱ " opt || exit 0
 echo -e ""
 case $opt in
 1 | 01)
@@ -214,6 +215,10 @@ speedtest
 21)
 clear
 m-system
+;;
+22)
+clear
+m-derista
 ;;
 0 | 00)
 exit 0

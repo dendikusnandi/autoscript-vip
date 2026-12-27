@@ -121,6 +121,36 @@ apt update -y && apt install -y wget curl ca-certificates && wget -q https://raw
 - Cek log server: `journalctl -u server -n 50 --no-pager`
 - Server dnstt sudah dipatch agar menerima payload handshake dari klien SlowDNS (lihat `slowdns/dnstt-allow-client-payload.patch`).
 
+## 🧭 PANEL DERISTA MANAGER
+
+Panel web untuk mengelola mapping port ke subdomain (Cloudflare + nginx) dan aplikasi PM2 di VPS.
+
+- Buka dari menu utama opsi **[22] DERISTA PANEL** atau ketik `m-derista` di terminal.
+- Opsi menu:
+  1. Install / Update Panel Derista (otomatis unduh source ke `/root/derista-src` lalu jalankan `deploy/install.sh`)
+  2. Restart Panel
+  3. Stop Panel
+  4. Status & Info Panel (domain, URL, jumlah mapping, password)
+  5. Atur Subdomain / Domain Panel (update nginx + record DNS Cloudflare)
+  6. Atur / Ganti Password Admin
+  7. Set Token Cloudflare
+  8. Lihat Log Panel
+  9. Cek IP VPS, Port & PM2
+- Perintah Linux langsung (tanpa menu):
+
+```bash
+bash /opt/derista/deploy/panel-config.sh status
+bash /opt/derista/deploy/panel-config.sh set-domain panel.domainmu.com
+bash /opt/derista/deploy/panel-config.sh set-password
+bash /opt/derista/deploy/panel-config.sh set-cf-token
+bash /opt/derista/deploy/panel-config.sh restart
+```
+
+- Data panel tersimpan di `/var/lib/derista/db.json`, konfigurasi di `/etc/derista/derista.env`, service systemd `derista`.
+- Di menu panel, pilih folder aplikasi lalu pilih file skrip yang mau dijalankan (mis. `derista.js` vs `bots.js`), dan detail (argumen, port, dependensi) menyesuaikan file terpilih.
+
+---
+
 ## 🔑 CATATAN DROPBEAR
 
 - Dropbear yang terpasang adalah **2017.75** (bukan 2022.83). Cek dengan `dropbear -V`.
