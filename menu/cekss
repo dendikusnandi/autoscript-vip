@@ -26,7 +26,7 @@ ui_legacy_init 2>/dev/null || true
 clear
 
 if [ ! -f /etc/xray/config.json ]; then
-    echo -e "${UI_WARN:-}  Data Shadowsocks belum tersedia (/etc/xray/config.json tidak ditemukan).${UI_RST:-}"
+    echo -e "${UI_WARN:-}  Data Shadowsocks belum tersedia.${UI_RST:-}"
     exit 0
 fi
 

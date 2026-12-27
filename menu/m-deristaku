@@ -49,30 +49,32 @@ panel_url_text() {
     if [ "$hp" = "443" ] || [ "$hp" = "0" ]; then echo "https://$d"; else echo "https://$d:$hp"; fi
 }
 
-# ---------- Kotak UI rapi (lebar dalam 60) ----------
-UI_W=60
-ui_top() { printf "  ${C}╭%s╮${NC}\n" "$(printf '─%.0s' $(seq 1 "$UI_W"))"; }
-ui_mid() { printf "  ${C}├%s┤${NC}\n" "$(printf '─%.0s' $(seq 1 "$UI_W"))"; }
-ui_bot() { printf "  ${C}╰%s╯${NC}\n" "$(printf '─%.0s' $(seq 1 "$UI_W"))"; }
+# ---------- Kotak UI rapi (lebar mengikuti UI_WIDTH) ----------
+UI_W=$((UI_WIDTH - 1))
+ui_top() { printf "  ${C}╭%s╮${NC}\n" "$(_ui_rep '─' "$UI_W")"; }
+ui_mid() { printf "  ${C}├%s┤${NC}\n" "$(_ui_rep '─' "$UI_W")"; }
+ui_bot() { printf "  ${C}╰%s╯${NC}\n" "$(_ui_rep '─' "$UI_W")"; }
 ui_title() {
-    local t="$1" len pad l r
-    len="${#t}"; pad=$((UI_W - len)); l=$((pad / 2)); r=$((pad - l))
+    local t len pad l r
+    _ui_cut "$1" "$UI_W"; t=$_UI_OUT
+    _ui_len "$t"; len=$_UI_N
+    pad=$((UI_W - len)); l=$((pad / 2)); r=$((pad - l))
     printf "  ${C}│${NC}%*s${BOLD}%s${NC}%*s${C}│${NC}\n" "$l" "" "$t" "$r" ""
 }
 ui_row() {
-    local label="$1" value="$2" color="${3:-}" short padded
-    short="$(printf '%.*s' 40 "$value")"
-    padded="$(printf '%-40s' "$short")"
+    local label="$1" value="$2" color="${3:-}" lp vp vw
+    vw=$((UI_W - 20))
+    _ui_cut "$label" 15; _ui_pad "$_UI_OUT" 15; lp=$_UI_PAD
+    _ui_cut "$value" "$vw"; _ui_pad "$_UI_OUT" "$vw"; vp=$_UI_PAD
     if [ -n "$color" ]; then
-        printf "  ${C}│${NC} %-15s : %b%s%b ${C}│${NC}\n" "$label" "$color" "$padded" "$NC"
+        printf "  ${C}│${NC} %s : %b%s%b ${C}│${NC}\n" "$lp" "$color" "$vp" "$NC"
     else
-        printf "  ${C}│${NC} %-15s : %s ${C}│${NC}\n" "$label" "$padded"
+        printf "  ${C}│${NC} %s : %s ${C}│${NC}\n" "$lp" "$vp"
     fi
 }
 ui_text() {
-    local text="$1" color="${2:-}" short padded
-    short="$(printf '%.*s' "$UI_W" "$text")"
-    padded="$(printf '%-*s' "$UI_W" "$short")"
+    local text="$1" color="${2:-}" padded
+    _ui_cut "$text" "$UI_W"; _ui_pad "$_UI_OUT" "$UI_W"; padded=$_UI_PAD
     if [ -n "$color" ]; then
         printf "  ${C}│${NC}%b%s%b${C}│${NC}\n" "$color" "$padded" "$NC"
     else
@@ -81,9 +83,7 @@ ui_text() {
 }
 
 pause_menu() {
-    echo
-    read -n 1 -s -r -p "  Tekan tombol apa saja untuk kembali..." || exit 0
-    echo
+    ui_pause "Tekan tombol apa saja untuk kembali..."
 }
 
 download_source() {
@@ -419,7 +419,7 @@ draw_menu() {
     echo -e "  ${C}[9]${NC} Cek IP VPS, Port & Layanan"
     echo -e "  ${C}[0]${NC} Kembali ke Menu Utama"
     echo
-    echo -e "  ${GRAY}Kelola PM2, mapping port & subdomain aplikasi lewat panel web.${NC}"
+    echo -e "  ${GRAY}Kelola PM2, port & subdomain aplikasi lewat panel web.${NC}"
     echo
 }
 

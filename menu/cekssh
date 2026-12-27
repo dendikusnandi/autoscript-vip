@@ -27,7 +27,7 @@ ip_dari_who() {
 
 clear
 ui_header "CEK USER YANG SEDANG ONLINE" "Dropbear · OpenSSH · OpenVPN"
-[ -z "$LOG" ] && ui_warn "Log autentikasi tidak ditemukan, IP dibaca dari perintah who."
+[ -z "$LOG" ] && ui_warn "Log autentikasi tidak ada, IP dibaca dari perintah who."
 
 echo
 ui_title "[ DROPBEAR ]"

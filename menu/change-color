@@ -9,20 +9,26 @@ type ui_theme_apply >/dev/null 2>&1 || { echo "Pustaka UI (ui) belum terpasang. 
 
 _theme_row() {
     local num="$1" p="$2" name="$3" swatch active=0
-    swatch=$(ui_theme_load "$p" >/dev/null; printf '%s●%s%s●%s%s●%s' "$UI_ACCENT" "$UI_RST" "$UI_OK" "$UI_RST" "$UI_WARN" "$UI_RST")
+    local nw=17 stw
+    [ "$UI_WIDTH" -lt 54 ] && nw=12
+    stw=$((UI_WIDTH - 13 - nw))
+    _ui_cut "$name" "$nw"; _ui_pad "$_UI_OUT" "$nw"; name=$_UI_PAD
+    swatch=$(ui_theme_swatch "$p")
     [ "$p" = "$UI_THEME_PRESET" ] && active=1
     if [ "$active" = "1" ]; then
-        printf ' %s│%s  %s[%s]%s %-17s %b  %s%-7s%s %23s%s│%s\n' \
-            "$UI_BORDER" "$UI_ACCENT" "$UI_HL" "$num" "$UI_RST" "$name" "$swatch" "$UI_OK" "✓ aktif" "$UI_RST" "" "$UI_BORDER" "$UI_RST"
+        _ui_pad "aktif" "$((stw - 2))"
+        printf ' %s│%s  %s[%s]%s %s%s%s %b  %s✓ %s%s %s│%s%s\n' \
+            "$UI_BORDER" "$UI_ACCENT" "$UI_HL" "$num" "$UI_RST" "$UI_TEXT" "$name" "$UI_RST" "$swatch" "$UI_OK" "$_UI_PAD" "$UI_RST" "$UI_BORDER" "$UI_RST" "$UI_EOL"
     else
-        printf ' %s│%s  %s[%s]%s %-17s %b  %s%-7s%s %23s%s│%s\n' \
-            "$UI_BORDER" "$UI_ACCENT" "$UI_HL" "$num" "$UI_RST" "$name" "$swatch" "$UI_DIM" "-" "$UI_RST" "" "$UI_BORDER" "$UI_RST"
+        _ui_pad "-" "$stw"
+        printf ' %s│%s  %s[%s]%s %s%s%s %b  %s%s%s %s│%s%s\n' \
+            "$UI_BORDER" "$UI_ACCENT" "$UI_HL" "$num" "$UI_RST" "$UI_TEXT" "$name" "$UI_RST" "$swatch" "$UI_DIM" "$_UI_PAD" "$UI_RST" "$UI_BORDER" "$UI_RST" "$UI_EOL"
     fi
 }
 
 while true; do
     clear
-    printf '\n'
+    ui_blank
     ui_header "TEMA WARNA PANEL" "Berlaku untuk semua menu autoscript-vip"
     ui_kv "Tema aktif" "${UI_THEME_NAME:-Biru Presisi}" "$UI_OK"
     ui_kv "Disimpan di" "/etc/autoscript-vip/menu-theme.conf"
@@ -44,7 +50,7 @@ while true; do
         1|2|3|4|5|6|7|8)
             ui_theme_apply "$pilih"
             clear
-            printf '\n'
+            ui_blank
             ui_success "TEMA DIPERBARUI" \
                 "Tema aktif : ${UI_THEME_NAME}" \
                 "Semua menu autoscript-vip otomatis memakai tema ini." \
@@ -54,7 +60,7 @@ while true; do
         r|R)
             ui_theme_reset
             clear
-            printf '\n'
+            ui_blank
             ui_success "TEMA DIRESET" "Tema kembali ke bawaan: Biru Presisi"
             ui_pause
             ;;

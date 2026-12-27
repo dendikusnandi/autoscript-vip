@@ -17,13 +17,22 @@ plain_state() {
     echo "ERR"
 }
 
-# Satu sel status layanan (lebar 27 kolom) dengan badge berwarna
+# Satu sel status layanan dengan badge berwarna (lebar mengikuti UI_WIDTH)
+SVC_CELL_W=$(( (UI_WIDTH - 6) / 2 ))
+SVC_NAME_W=10
+[ "$SVC_CELL_W" -lt 21 ] && SVC_NAME_W=8
+[ "$SVC_CELL_W" -lt 18 ] && SVC_NAME_W=6
 svc_cell() {
-    local name="$1" state="$2" color plain pad
-    plain=$(printf '%-10s : ● %-4s' "$name" "$state")
-    pad=$((27 - ${#plain}))
+    local name="${1:0:$SVC_NAME_W}" state="$2" color plain pad
+    plain=$(printf '%-*s : ● %-4s' "$SVC_NAME_W" "$name" "$state")
+    _ui_len "$plain"
+    pad=$((SVC_CELL_W - _UI_N))
+    [ "$pad" -lt 0 ] && pad=0
     if [ "$state" = "ON" ]; then color="$UI_OK"; else color="$UI_ERR"; fi
     printf '%s%s%s%*s' "$color" "$plain" "$UI_RST" "$pad" ""
+}
+svc_line() {
+    printf ' %s│%s  %s  %s  %s│%s%s\n' "$UI_BORDER" "$UI_ACCENT" "$(svc_cell "$1" "$2")" "$(svc_cell "$3" "$4")" "$UI_BORDER" "$UI_RST" "$UI_EOL"
 }
 
 status_ssh=$(plain_state ssh sshd)
@@ -60,7 +69,7 @@ else
     vma=0; vla=0; trb=0; ssa=0
 fi
 
-printf '\n'
+ui_blank
 ui_header "AUTOSCRIPT-VIP" "Panel Kontrol VPS · dendikusnandi/autoscript-vip"
 ui_kv "Sistem" "$MODEL"
 ui_kv "Core" "$CORE core"
@@ -72,22 +81,30 @@ ui_kv "IP VPS" "$IPVPS"
 ui_kv "Domain" "${domain:--}"
 ui_footer "Dendi Kusnandi · 083193730628"
 
-echo
+ui_blank
 ui_header "STATUS LAYANAN"
-printf ' %s│%s  %s  %s  %s│%s\n' "$UI_BORDER" "$UI_ACCENT" "$(svc_cell SSH "$status_ssh")" "$(svc_cell Dropbear "$status_dropbear")" "$UI_BORDER" "$UI_RST"
-printf ' %s│%s  %s  %s  %s│%s\n' "$UI_BORDER" "$UI_ACCENT" "$(svc_cell Nginx "$status_nginx")" "$(svc_cell Haproxy "$status_haproxy")" "$UI_BORDER" "$UI_RST"
-printf ' %s│%s  %s  %s  %s│%s\n' "$UI_BORDER" "$UI_ACCENT" "$(svc_cell Xray "$status_xray")" "$(svc_cell WS-ePro "$status_ws_epro")" "$UI_BORDER" "$UI_RST"
-printf ' %s│%s  %s  %s  %s│%s\n' "$UI_BORDER" "$UI_ACCENT" "$(svc_cell UDP "$status_udp")" "$(svc_cell NoobzVPN "$noobz")" "$UI_BORDER" "$UI_RST"
+svc_line SSH "$status_ssh" Dropbear "$status_dropbear"
+svc_line Nginx "$status_nginx" Haproxy "$status_haproxy"
+svc_line Xray "$status_xray" WS-ePro "$status_ws_epro"
+svc_line UDP "$status_udp" NoobzVPN "$noobz"
 ui_footer
 
-echo
+ui_blank
 ui_header "INFORMASI AKUN"
-ui_row "$(printf ' %-17s : %-5s  %-17s : %s' "SSH/OPENVPN/UDP" "$SSH_AKUN" "VMESS/WS/GRPC" "$vma")"
-ui_row "$(printf ' %-17s : %-5s  %-17s : %s' "VLESS/WS/GRPC" "$vla" "TROJAN/WS/GRPC" "$trb")"
-ui_row "$(printf ' %-17s : %s' "SHADOW/WS/GRPC" "$ssa")"
+if [ "$UI_WIDTH" -ge 56 ]; then
+    ui_row "$(printf ' %-17s : %-5s  %-17s : %s' "SSH/OPENVPN/UDP" "$SSH_AKUN" "VMESS/WS/GRPC" "$vma")"
+    ui_row "$(printf ' %-17s : %-5s  %-17s : %s' "VLESS/WS/GRPC" "$vla" "TROJAN/WS/GRPC" "$trb")"
+    ui_row "$(printf ' %-17s : %s' "SHADOW/WS/GRPC" "$ssa")"
+else
+    ui_kv "SSH/OPENVPN/UDP" "$SSH_AKUN"
+    ui_kv "VMESS/WS/GRPC" "$vma"
+    ui_kv "VLESS/WS/GRPC" "$vla"
+    ui_kv "TROJAN/WS/GRPC" "$trb"
+    ui_kv "SHADOW/WS/GRPC" "$ssa"
+fi
 ui_footer
 
-echo
+ui_blank
 ui_header "MENU UTAMA" "Tema: ${UI_THEME_NAME:-Biru Presisi}"
 ui_item2 01 "SSH MENU" 12 "UPDATE MENU"
 ui_item2 02 "VMESS MENU" 13 "RUNNING"
