@@ -14,8 +14,8 @@ if [ -s /root/log-limit.txt ]; then
     ui_sep
     ui_row "$(printf ' Total baris log: %s' "$(wc -l < /root/log-limit.txt)")"
 else
-    ui_row "Belum ada pelanggaran multi login."
-    ui_row "Atau script limit user belum dijalankan."
+    ui_row "Belum ada pelanggaran multi login / kuota."
+    ui_row "Pastikan service limit-ip aktif: systemctl status limit-ip"
 fi
 ui_footer "Dendi Kusnandi · 083193730628"
 ui_pause "Tekan tombol apa saja untuk kembali..."
