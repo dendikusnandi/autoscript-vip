@@ -1,6 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+/** Port HTTPS bawaan Cloudflare ke origin; origin rule hanya perlu bila port berbeda. */
+export const DEFAULT_ORIGIN_HTTPS_PORT = 443;
+
 export interface Config {
   port: number;
   dataDir: string;
@@ -47,7 +50,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     nginxEnabledDir: process.env.DERISTAKU_NGINX_ENABLED_DIR ?? '/etc/nginx/sites-enabled',
     nginxConfName: process.env.DERISTAKU_NGINX_CONF_NAME ?? 'deristaku-manager.conf',
     nginxHttpPort: parsePort(process.env.DERISTAKU_NGINX_HTTP_PORT, 80),
-    nginxHttpsPort: parsePort(process.env.DERISTAKU_NGINX_HTTPS_PORT, 443),
+    nginxHttpsPort: parsePort(process.env.DERISTAKU_NGINX_HTTPS_PORT, DEFAULT_ORIGIN_HTTPS_PORT),
     originCert: process.env.DERISTAKU_ORIGIN_CERT ?? '/etc/ssl/deristaku/origin.crt',
     originKey: process.env.DERISTAKU_ORIGIN_KEY ?? '/etc/ssl/deristaku/origin.key',
     cfApiBase: process.env.DERISTAKU_CF_API_BASE ?? 'https://api.cloudflare.com/client/v4',

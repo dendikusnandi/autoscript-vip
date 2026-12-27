@@ -47,16 +47,20 @@ export function resolveDir(input: string | undefined, fallback: string): DirResu
   }
 }
 
+const LINUX_DIRS: { label: string; name: string }[] = [
+  { label: 'Root', name: 'root' },
+  { label: 'Aplikasi', name: 'opt' },
+  { label: 'Layanan', name: 'srv' },
+  { label: 'Web', name: 'var/www' },
+  { label: 'Pengguna', name: 'home' },
+  { label: 'Sementara', name: 'tmp' },
+];
+
 function shortcuts(fallback: string): FsShortcut[] {
-  const home = process.env.HOME || os.homedir() || '/root';
+  const home = process.env.HOME || os.homedir();
   const candidates: FsShortcut[] = [
     { label: 'Beranda', path: home },
-    { label: 'Root', path: '/root' },
-    { label: 'Aplikasi (/opt)', path: '/opt' },
-    { label: 'Layanan (/srv)', path: '/srv' },
-    { label: 'Web (/var/www)', path: '/var/www' },
-    { label: 'Pengguna (/home)', path: '/home' },
-    { label: 'Sementara (/tmp)', path: '/tmp' },
+    ...LINUX_DIRS.map((dir) => ({ label: `${dir.label} (/${dir.name})`, path: path.join(path.sep, dir.name) })),
     { label: 'Folder kerja', path: fallback },
   ];
   const seen = new Set<string>();

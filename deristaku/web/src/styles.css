@@ -1768,7 +1768,12 @@ body.modal-open .app {
     flex: none;
   }
 
-  .brand-text {
+  .brand-name {
+    font-size: 16px;
+    white-space: nowrap;
+  }
+
+  .brand-sub {
     display: none;
   }
 

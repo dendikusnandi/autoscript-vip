@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { Entry, EntryInput, EntryView } from '../shared/types.js';
-import type { Config } from './config.js';
+import { DEFAULT_ORIGIN_HTTPS_PORT, type Config } from './config.js';
 import { CloudflareError, createCfClient, type CfClient, type CfRecordInput } from './cloudflare.js';
 import { entryFqdn } from './entries-util.js';
 import { applyNginxConfig } from './nginx.js';
@@ -54,6 +54,11 @@ function originRuleRef(entryId: string): string {
   return `deristaku_${entryId.replace(/-/g, '')}`;
 }
 
+function originPortOverride(port: number): number | null {
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) return null;
+  return port === DEFAULT_ORIGIN_HTTPS_PORT ? null : port;
+}
+
 async function ensureOriginRouting(
   deps: ServiceDeps,
   cf: CfClient,
@@ -62,8 +67,8 @@ async function ensureOriginRouting(
   warnings: string[],
 ): Promise<void> {
   if (!cf.ensureOriginRule) return;
-  const port = deps.config.nginxHttpsPort;
-  if (port <= 0 || port === 443) return;
+  const port = originPortOverride(deps.config.nginxHttpsPort);
+  if (port === null) return;
   const fqdn = entryFqdn(entry);
   try {
     if (cf.ensureZoneSsl) {
@@ -89,7 +94,7 @@ async function ensureOriginRouting(
 
 async function deleteOriginRouting(deps: ServiceDeps, entry: Entry, zoneName: string): Promise<string | null> {
   const token = deps.store.settings.cfToken;
-  if (!token || deps.config.nginxHttpsPort <= 0 || deps.config.nginxHttpsPort === 443) return null;
+  if (!token) return null;
   const cf = cfFor(deps, token);
   if (!cf.deleteOriginRule) return null;
   try {
