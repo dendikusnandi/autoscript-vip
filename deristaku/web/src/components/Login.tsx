@@ -33,11 +33,12 @@ export function Login({ onSuccess }: { onSuccess: () => void }) {
           <LogoMark size={42} />
           <div>
             <strong>Deristaku</strong>
-            <span>Port &amp; Cloudflare Manager</span>
+            <span>Administrasi VPS</span>
           </div>
         </div>
-        <h1>Masuk ke panel</h1>
-        <p>Kelola port, subdomain, pointing Cloudflare, dan reverse proxy dari satu tempat.</p>
+        <span className="login-eyebrow">Panel Kontrol VPS</span>
+        <h1>Kelola PM2, port, dan subdomain dari satu layar</h1>
+        <p>Masuk dengan password admin untuk mengatur status layanan, pemetaan port, dan subdomain Cloudflare.</p>
         <form className="login-form" onSubmit={submit} noValidate>
           <div className="field">
             <label htmlFor="login-password">Password admin</label>
@@ -58,7 +59,6 @@ export function Login({ onSuccess }: { onSuccess: () => void }) {
                 className="btn-icon"
                 aria-label={show ? 'Sembunyikan password' : 'Tampilkan password'}
                 onClick={() => setShow((v) => !v)}
-                tabIndex={-1}
               >
                 {show ? <IconEyeOff size={18} /> : <IconEye size={18} />}
               </button>

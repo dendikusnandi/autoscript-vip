@@ -29,7 +29,7 @@ export function Layout({ page, onNavigate, entryCount, activeCount, simulate, on
           <LogoMark size={36} />
           <div className="brand-text">
             <span className="brand-name">Deristaku</span>
-            <span className="brand-sub">Port &amp; Cloud Manager</span>
+            <span className="brand-sub">Panel Kontrol VPS</span>
           </div>
         </div>
 

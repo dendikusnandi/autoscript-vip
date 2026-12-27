@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import type { PublicSettings, ZoneInfo } from '../../../src/shared/types';
+import type { PublicSettings, ThemeColors, ZoneInfo } from '../../../src/shared/types';
 import { api, ApiError } from '../api';
 import { useToast } from './Toast';
 import { IconAlert, IconCheck, IconCloud, IconEye, IconEyeOff, IconInfo, IconServer, IconShield } from './Icons';
+import { AppearanceCard } from './AppearanceCard';
 
 interface SettingsViewProps {
   settings: PublicSettings;
   onSettingsChange: (next: PublicSettings) => void;
+  onPreviewTheme: (theme: ThemeColors | null) => void;
 }
 
-export function SettingsView({ settings, onSettingsChange }: SettingsViewProps) {
+export function SettingsView({ settings, onSettingsChange, onPreviewTheme }: SettingsViewProps) {
   const toast = useToast();
 
   const [zones, setZones] = useState<ZoneInfo[]>([]);
@@ -143,11 +145,12 @@ export function SettingsView({ settings, onSettingsChange }: SettingsViewProps) 
       <div className="page-head">
         <div>
           <h1 className="page-title">Pengaturan</h1>
-          <p className="page-sub">Hubungkan akun Cloudflare, atur IP VPS dan domain default, serta ganti password admin.</p>
+          <p className="page-sub">Atur tampilan dan warna panel, hubungkan akun Cloudflare, atur IP VPS dan domain default, serta ganti password admin.</p>
         </div>
       </div>
 
       <div className="settings-grid">
+        <AppearanceCard theme={settings.theme} onPreview={onPreviewTheme} onSettingsChange={onSettingsChange} />
         <section className="card">
           <div className="card-head">
             <div>

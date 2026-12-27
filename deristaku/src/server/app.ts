@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type { AuthState, EntryView, FolderInspect, PublicSettings, ZoneInfo } from '../shared/types.js';
+import { contrastRatio, formatRatio, MIN_TEXT_CONTRAST, parseTheme, type ThemeColors } from '../shared/theme.js';
 import {
   clearSessionCookie,
   createSessionToken,
@@ -84,6 +85,7 @@ export function createApp(opts: AppOptions): express.Express {
       simulate: config.simulate,
       nginxConfPath: nginxConfPath(config),
       originTls: config.simulate || fs.existsSync(config.originCert),
+      theme: s.theme,
     };
   }
 
@@ -99,6 +101,7 @@ export function createApp(opts: AppOptions): express.Express {
         authenticated: isAuthenticated(req, authDeps),
         simulate: config.simulate,
         panelHost: req.headers.host ?? null,
+        theme: store.settings.theme,
       };
       res.json({ ok: true, data: state });
     }),
@@ -308,7 +311,7 @@ export function createApp(opts: AppOptions): express.Express {
     '/settings',
     wrap(async (req, res) => {
       const body = (req.body ?? {}) as Record<string, unknown>;
-      const patch: { vpsIp?: string; defaultZone?: string; cfToken?: string | null } = {};
+      const patch: { vpsIp?: string; defaultZone?: string; cfToken?: string | null; theme?: ThemeColors } = {};
 
       if (typeof body.vpsIp === 'string' && body.vpsIp.trim()) {
         const ip = body.vpsIp.trim();
@@ -345,6 +348,20 @@ export function createApp(opts: AppOptions): express.Express {
         }
         patch.cfToken = token;
         zoneCache.at = 0;
+      }
+
+      if (body.theme !== undefined) {
+        const theme = parseTheme(body.theme);
+        if (!theme) {
+          fail(res, 400, 'Format warna tema tidak valid. Gunakan kode hex #rrggbb.');
+          return;
+        }
+        const ratio = contrastRatio(theme.text, theme.bg);
+        if (ratio < MIN_TEXT_CONTRAST) {
+          fail(res, 400, `Kontras teks dan latar terlalu rendah (${formatRatio(ratio)}). Minimal 4.5:1.`);
+          return;
+        }
+        patch.theme = theme;
       }
 
       const saved = store.updateSettings(patch);

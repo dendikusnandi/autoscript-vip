@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Entry } from '../shared/types.js';
+import { DEFAULT_THEME, mergeTheme, type ThemeColors } from '../shared/theme.js';
 import { hashPassword } from './auth.js';
 
 export interface Settings {
@@ -10,6 +11,7 @@ export interface Settings {
   defaultZone: string;
   passwordHash: string;
   sessionSecret: string;
+  theme: ThemeColors;
 }
 
 export interface StoreShape {
@@ -33,6 +35,7 @@ export class Store {
         ...e,
         ttl: typeof e.ttl === 'number' && Number.isInteger(e.ttl) ? e.ttl : e.proxied ? 1 : 300,
       }));
+      parsed.settings.theme = mergeTheme(parsed.settings.theme);
       this.data = parsed;
       this.initialPassword = null;
       return;
@@ -53,6 +56,7 @@ export class Store {
         defaultZone: defaults.defaultZone,
         passwordHash: hashPassword(password),
         sessionSecret: crypto.randomBytes(32).toString('hex'),
+        theme: { ...DEFAULT_THEME },
       },
     };
     this.save();

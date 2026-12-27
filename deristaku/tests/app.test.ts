@@ -6,7 +6,8 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import type { Entry, EntryView, PublicSettings } from '../src/shared/types.js';
+import type { Entry, EntryView, PublicSettings, ThemeColors } from '../src/shared/types.js';
+import { DEFAULT_THEME } from '../src/shared/theme.js';
 import { createApp } from '../src/server/app.js';
 import { CloudflareError, type CfClient, type CfDnsRecord, type CfRecordInput } from '../src/server/cloudflare.js';
 import { loadConfig } from '../src/server/config.js';
@@ -182,6 +183,56 @@ describe('pengaturan Cloudflare', () => {
   it('menolak IP VPS tidak valid', async () => {
     const res = await call('PUT', '/api/settings', { vpsIp: '999.1.1.1' });
     assert.equal(res.status, 400);
+  });
+});
+
+describe('pengaturan tampilan', () => {
+  it('memakai tema bawaan untuk panel baru', async () => {
+    const res = await call<PublicSettings>('GET', '/api/settings');
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.json.data?.theme, DEFAULT_THEME);
+    const me = await call<{ theme: ThemeColors }>('GET', '/api/auth/me', undefined, { cookie: null });
+    assert.deepEqual(me.json.data?.theme, DEFAULT_THEME);
+  });
+
+  it('menyimpan warna tema yang valid dan mengembalikannya', async () => {
+    const res = await call<PublicSettings>('PUT', '/api/settings', {
+      theme: { accent: '#0B7A5A', text: '#10201A', bg: '#F2F7F4' },
+    });
+    assert.equal(res.status, 200);
+    const expected = { accent: '#0b7a5a', text: '#10201a', bg: '#f2f7f4' };
+    assert.deepEqual(res.json.data?.theme, expected);
+    assert.deepEqual(ctx.store.settings.theme, expected);
+    const me = await call<{ theme: ThemeColors }>('GET', '/api/auth/me', undefined, { cookie: null });
+    assert.deepEqual(me.json.data?.theme, expected);
+  });
+
+  it('menolak kode warna yang tidak valid', async () => {
+    const res = await call('PUT', '/api/settings', {
+      theme: { accent: 'biru', text: '#10201a', bg: '#f2f7f4' },
+    });
+    assert.equal(res.status, 400);
+    assert.match(res.json.error ?? '', /Format warna tema/);
+  });
+
+  it('menolak teks dan latar dengan kontras di bawah 4.5:1', async () => {
+    const res = await call('PUT', '/api/settings', {
+      theme: { accent: '#1257d6', text: '#c8cdd4', bg: '#f4f6f9' },
+    });
+    assert.equal(res.status, 400);
+    assert.match(res.json.error ?? '', /Kontras teks dan latar terlalu rendah/);
+    assert.deepEqual(ctx.store.settings.theme, { accent: '#0b7a5a', text: '#10201a', bg: '#f2f7f4' });
+  });
+
+  it('migrasi data lama tanpa tema ke tema bawaan', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'deristaku-theme-'));
+    const opts = { vpsIp: '157.15.125.110', defaultZone: 'dendikusnandi.my.id', adminPasswordEnv: 'pw-lama-123' };
+    const first = new Store(dir, opts);
+    const raw = JSON.parse(fs.readFileSync(first.file, 'utf8')) as { settings: Record<string, unknown> };
+    delete raw.settings.theme;
+    fs.writeFileSync(first.file, JSON.stringify(raw));
+    const reloaded = new Store(dir, opts);
+    assert.deepEqual(reloaded.settings.theme, DEFAULT_THEME);
   });
 });
 

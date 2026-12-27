@@ -49,6 +49,17 @@ export function IconSliders(props: IconProps) {
   );
 }
 
+export function IconPalette(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M12 3a9 9 0 1 0 0 18h1.4a1.9 1.9 0 0 0 1.3-3.3 1.6 1.6 0 0 1 1.1-2.7H17a4 4 0 0 0 4-4c0-4.4-4-8-9-8Z" />
+      <circle cx="7.8" cy="11.2" r="1" fill="currentColor" stroke="none" />
+      <circle cx="10.6" cy="7.4" r="1" fill="currentColor" stroke="none" />
+      <circle cx="14.9" cy="7.6" r="1" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
 export function IconPlus(props: IconProps) {
   return (
     <svg {...base(props)}>
@@ -273,15 +284,9 @@ export function IconPower(props: IconProps) {
 export function LogoMark({ size = 36 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 40 40" fill="none" aria-hidden="true">
-      <rect width="40" height="40" rx="11" fill="url(#deristaku-grad)" />
-      <path d="M12 11h7.5a9 9 0 0 1 0 18H12V11Z" stroke="white" strokeWidth="3.4" strokeLinejoin="round" />
-      <circle cx="28" cy="20" r="3.2" fill="#f38020" stroke="white" strokeWidth="1.6" />
-      <defs>
-        <linearGradient id="deristaku-grad" x1="0" y1="0" x2="40" y2="40" gradientUnits="userSpaceOnUse">
-          <stop stopColor="#6366f1" />
-          <stop offset="1" stopColor="#4338ca" />
-        </linearGradient>
-      </defs>
+      <rect width="40" height="40" rx="11" fill="var(--accent, #1257d6)" />
+      <path d="M12 11h7.5a9 9 0 0 1 0 18H12V11Z" stroke="var(--on-accent, #ffffff)" strokeWidth="3.4" strokeLinejoin="round" />
+      <circle cx="28" cy="20" r="3.2" fill="#f38020" stroke="var(--on-accent, #ffffff)" strokeWidth="1.6" />
     </svg>
   );
 }

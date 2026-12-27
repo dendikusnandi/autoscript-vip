@@ -1,3 +1,7 @@
+import type { ThemeColors } from './theme.js';
+
+export type { ThemeColors };
+
 export type DnsStatus = 'synced' | 'pending' | 'error' | 'unconfigured';
 
 export interface Entry {
@@ -49,6 +53,7 @@ export interface PublicSettings {
   simulate: boolean;
   nginxConfPath: string;
   originTls: boolean;
+  theme: ThemeColors;
 }
 
 export interface ListeningPort {
@@ -84,6 +89,7 @@ export interface AuthState {
   authenticated: boolean;
   simulate: boolean;
   panelHost: string | null;
+  theme: ThemeColors;
 }
 
 // ---------- PM2 & Terminal ----------

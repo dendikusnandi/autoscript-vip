@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { EntryInput, EntryView, PublicSettings, ZoneInfo } from '../../src/shared/types';
+import type { EntryInput, EntryView, PublicSettings, ThemeColors, ZoneInfo } from '../../src/shared/types';
+import { DEFAULT_THEME, mergeTheme } from '../../src/shared/theme';
+import { applyTheme, readCachedTheme } from './theme';
 import { api, ApiError } from './api';
 import { ConfirmDelete } from './components/ConfirmDialog';
 import { EntriesView } from './components/EntriesView';
@@ -41,6 +43,17 @@ export function App() {
   const [modal, setModal] = useState<ModalState>(null);
   const [deleteTarget, setDeleteTarget] = useState<EntryView | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [theme, setTheme] = useState<ThemeColors>(() => readCachedTheme() ?? DEFAULT_THEME);
+  const [themePreview, setThemePreview] = useState<ThemeColors | null>(null);
+  const appliedTheme = themePreview ?? theme;
+
+  useEffect(() => {
+    applyTheme(appliedTheme);
+  }, [appliedTheme]);
+
+  const previewTheme = useCallback((next: ThemeColors | null) => {
+    setThemePreview(next);
+  }, []);
 
   const loadEntries = useCallback(async () => {
     setEntriesLoading(true);
@@ -60,6 +73,7 @@ export function App() {
       const data = await api.settings();
       setSettings(data);
       setSimulate(data.simulate);
+      setTheme(mergeTheme(data.theme));
     } catch {
       // Biarkan null; halaman Pengaturan menampilkan status memuat.
     }
@@ -80,6 +94,7 @@ export function App() {
         const me = await api.me();
         if (!active) return;
         setSimulate(me.simulate);
+        setTheme(mergeTheme(me.theme));
         setAuth(me.authenticated ? 'authed' : 'guest');
       } catch {
         if (active) setAuth('guest');
@@ -243,9 +258,12 @@ export function App() {
         settings ? (
           <SettingsView
             settings={settings}
+            onPreviewTheme={previewTheme}
             onSettingsChange={(next) => {
               setSettings(next);
               setSimulate(next.simulate);
+              setTheme(mergeTheme(next.theme));
+              setThemePreview(null);
               void loadZones();
             }}
           />

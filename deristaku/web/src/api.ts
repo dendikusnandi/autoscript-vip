@@ -18,6 +18,7 @@ import type {
   PublicSettings,
   SystemToolsResult,
   TerminalJob,
+  ThemeColors,
   ZoneInfo,
 } from '../../src/shared/types';
 
@@ -88,8 +89,13 @@ export const api = {
       method: 'POST',
       body: token ? { token } : {},
     }).then((r) => r.data),
-  saveSettings: (patch: { vpsIp?: string; defaultZone?: string; cfToken?: string; clearCfToken?: boolean }) =>
-    request<PublicSettings>('/settings', { method: 'PUT', body: patch }).then((r) => r.data),
+  saveSettings: (patch: {
+    vpsIp?: string;
+    defaultZone?: string;
+    cfToken?: string;
+    clearCfToken?: boolean;
+    theme?: ThemeColors;
+  }) => request<PublicSettings>('/settings', { method: 'PUT', body: patch }).then((r) => r.data),
   changePassword: (current: string, next: string) =>
     request<{ changed: boolean }>('/settings/password', { method: 'POST', body: { current, next } }),
 
