@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.deristaku-data/
+.deristaku-test-data/
+*.log
+.DS_Store

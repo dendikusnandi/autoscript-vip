@@ -1,101 +1,76 @@
 #!/bin/bash
-clear
-MAX=1
-if [ -e "/var/log/auth.log" ]; then
-        OS=1;
-        LOG="/var/log/auth.log";
-fi
-if [ -e "/var/log/secure" ]; then
-        OS=2;
-        LOG="/var/log/secure";
-fi
+# Tendang user yang login melebihi batas multi-login (Dropbear & OpenSSH).
+# Tidak menghapus akun; hanya memutus sesi yang berlebih.
+CYAN='\033[0;36m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+RED='\033[0;31m'
+GRAY='\033[0;90m'
+BOLD='\033[1m'
+NC='\033[0m'
 
-if [ $OS -eq 1 ]; then
-    userdel -f $user
-	service ssh restart > /dev/null 2>&1;
-fi
-if [ $OS -eq 2 ]; then
-    userdel -f $user
-	service sshd restart > /dev/null 2>&1;
-fi
-     userdel -f $user
-	service dropbear restart > /dev/null 2>&1;
-				
-if [[ ${1+x} ]]; then
-        MAX=$1;
-fi
+MAX="${1:-1}"
+LOG=""
+for f in /var/log/auth.log /var/log/secure; do
+    [ -f "$f" ] && { LOG="$f"; break; }
+done
 
-        cat /etc/passwd | grep "/home/" | cut -d":" -f1 > /root/user.txt
-        username1=( `cat "/root/user.txt" `);
-        i="0";
-        for user in "${username1[@]}"
-			do
-                username[$i]=`echo $user | sed 's/'\''//g'`;
-                jumlah[$i]=0;
-                i=$i+1;
-			done
-        cat $LOG | grep -i dropbear | grep -i "Password auth succeeded" > /tmp/log-db.txt
-        proc=( `ps aux | grep -i dropbear | awk '{print $2}'`);
-        for PID in "${proc[@]}"
-			do
-                cat /tmp/log-db.txt | grep "dropbear\[$PID\]" > /tmp/log-db-pid.txt
-                NUM=`cat /tmp/log-db-pid.txt | wc -l`;
-                USER=`cat /tmp/log-db-pid.txt | awk '{print $10}' | sed 's/'\''//g'`;
-                IP=`cat /tmp/log-db-pid.txt | awk '{print $12}'`;
-                if [ $NUM -eq 1 ]; then
-                        i=0;
-                        for user1 in "${username[@]}"
-							do
-                                if [ "$USER" == "$user1" ]; then
-                                        jumlah[$i]=`expr ${jumlah[$i]} + 1`;
-                                        pid[$i]="${pid[$i]} $PID"
-                                fi
-                                i=$i+1;
-							done
-                fi
-			done
-        cat $LOG | grep -i sshd | grep -i "Accepted password for" > /tmp/log-db.txt
-        data=( `ps aux | grep "\[priv\]" | sort -k 72 | awk '{print $2}'`);
-        for PID in "${data[@]}"
-			do
-                cat /tmp/log-db.txt | grep "sshd\[$PID\]" > /tmp/log-db-pid.txt;
-                NUM=`cat /tmp/log-db-pid.txt | wc -l`;
-                USER=`cat /tmp/log-db-pid.txt | awk '{print $9}'`;
-                IP=`cat /tmp/log-db-pid.txt | awk '{print $11}'`;
-                if [ $NUM -eq 1 ]; then
-                        i=0;
-                        for user1 in "${username[@]}"
-							do
-                                if [ "$USER" == "$user1" ]; then
-                                        jumlah[$i]=`expr ${jumlah[$i]} + 1`;
-                                        pid[$i]="${pid[$i]} $PID"
-                                fi
-                                i=$i+1;
-							done
-                fi
-        done
-        j="0";
-        for i in ${!username[*]}
-			do
-                if [ ${jumlah[$i]} -gt $MAX ]; then
-                        date=`date +"%Y-%m-%d %X"`;
-                        echo "$date - ${username[$i]} - ${jumlah[$i]}";
-                        echo "$date - ${username[$i]} - ${jumlah[$i]}" >> /root/log-limit.txt;
-                        kill ${pid[$i]};
-                        pid[$i]="";
-                        j=`expr $j + 1`;
-                fi
-			done
-        if [ $j -gt 0 ]; then
-                if [ $OS -eq 1 ]; then
-                        userdel -f $user
-                        service ssh restart > /dev/null 2>&1;
-                fi
-                if [ $OS -eq 2 ]; then
-                        userdel -f $user
-                        service sshd restart > /dev/null 2>&1;
-                fi
-                userdel -f $user
-                service dropbear restart > /dev/null 2>&1;
-                j=0;
-		fi
+declare -A JUMLAH
+declare -A PIDS
+
+# Kumpulkan sesi Dropbear aktif: user disimpan di log per PID.
+while read -r PID; do
+    [ -n "$PID" ] || continue
+    LINE=""
+    if [ -n "$LOG" ]; then
+        LINE="$(grep -E "dropbear\[$PID\]:" "$LOG" 2>/dev/null | grep -E "Password auth succeeded" | tail -1)"
+    fi
+    [ -n "$LINE" ] || continue
+    USER="$(printf '%s\n' "$LINE" | sed -n "s/.*succeeded for '\\([^']*\\)'.*/\\1/p")"
+    [ -n "$USER" ] || continue
+    JUMLAH["$USER"]=$(( ${JUMLAH["$USER"]:-0} + 1 ))
+    PIDS["$USER"]="${PIDS["$USER"]:-} $PID"
+done < <(ps -eo pid=,args= | awk '$2 ~ /(^|\/)dropbear$/ {print $1}')
+
+# Kumpulkan sesi OpenSSH aktif: proses "sshd: user@pts/N" dicocokkan dengan log Accepted.
+while read -r PID USER; do
+    [ -n "$PID" ] || continue
+    JUMLAH["$USER"]=$(( ${JUMLAH["$USER"]:-0} + 1 ))
+    PIDS["$USER"]="${PIDS["$USER"]:-} $PID"
+done < <(ps -eo pid=,args= | awk '
+    {
+        p = $2; sub(/.*\//, "", p)
+        if (p == "sshd:" && $3 ~ /@/) {
+            u = $3; sub(/@.*/, "", u)
+            print $1, u
+        }
+    }')
+
+# Hanya akun dengan home di /home (akun VPN/SSH); root tidak disentuh.
+TANGGAL="$(date +"%Y-%m-%d %X")"
+ditemukan=0
+echo
+printf "  ${CYAN}┌──────────────────────────────────────────────┐${NC}\n"
+printf "  ${CYAN}│${NC}   ${BOLD}${WHITE}TENDANG USER MULTI LOGIN (maks %-3s)${NC}        ${CYAN}│${NC}\n" "$MAX"
+printf "  ${CYAN}└──────────────────────────────────────────────┘${NC}\n"
+echo
+while IFS=: read -r uname _ uid _ _ home _; do
+    [ -n "$uname" ] || continue
+    case "$home" in /home/*) ;; *) continue ;; esac
+    n="${JUMLAH["$uname"]:-0}"
+    [ "$n" -gt "$MAX" ] || continue
+    echo "  ${RED}✘${NC} $uname login $n kali (batas $MAX) - sesi diputus"
+    echo "$TANGGAL - $uname - $n" >> /root/log-limit.txt
+    for pid in ${PIDS["$uname"]}; do
+        kill "$pid" 2>/dev/null && echo "    ${GRAY}PID $pid dihentikan${NC}"
+    done
+    ditemukan=$((ditemukan + 1))
+done < /etc/passwd
+
+if [ "$ditemukan" -eq 0 ]; then
+    echo "  ${GREEN}✔${NC} Tidak ada user yang melebihi batas multi login."
+fi
+echo
+read -n 1 -s -r -p "  Tekan tombol apa saja untuk kembali..."
+echo
+menu

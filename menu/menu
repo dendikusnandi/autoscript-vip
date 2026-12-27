@@ -104,7 +104,7 @@ echo -e " ${NC} │$RED ● ${CYAN}DOMAIN ${YELL}      = \033[0;37m$domain${NC}"
 echo -e " ${NC} ╰════════════════════════════════════════════════════════════╯$NC"
 echo -e " \033[0;37m                  >>> INFORMATION ACCOUNT <<< "
 echo -e " ${NC}         ═════════════════════════════════════════════${NC}" 
-echo -e "               ${green} SSH/OPENVPN/UDP  $YELL=\033[0;37m $ssh1  ${YELL}$a"
+echo -e "               ${green} SSH/OPENVPN/UDP  $YELL=\033[0;37m $ssh1 akun ${YELL}$a"
 echo -e "               ${green} VMESS/WS/GRPC    $YELL=\033[0;37m $vma  ${YELL}$a"
 echo -e "               ${green} VLESS/WS/GRPC    $YELL=\033[0;37m $vla  ${YELL}$a"
 echo -e "               ${green} TROJAN/WS/GRPC   $YELL=\033[0;37m $trb  ${YELL}$a"
@@ -123,7 +123,7 @@ printf " ${NC} │ %b%-18s${NC}│ %b%-18s${NC}│ %b%-19s${NC}│\n" "$p" "[04]
 printf " ${NC} │ %b%-18s${NC}│ %b%-18s${NC}│ %b%-19s${NC}│\n" "$p" "[05] AKUN NOOBZVPN" "$p" "[12] UPDATE MENU"  "$p" "[20] SPEEDTEST"
 printf " ${NC} │ %b%-18s${NC}│ %b%-18s${NC}│ %b%-19s${NC}│\n" "$p" "[06] SS - LIBEV"    "$p" "[13] RUNNING"      "$p" "[21] EKSTRAK MENU"
 printf " ${NC} │ %b%-18s${NC}│ %b%-18s${NC}│ %b%-19s${NC}│\n" "$p" "[07] INSTALL UDP"   "$p" "[14] INFO PORT"    "$p" "[15] SLOWDNS MENU"
-printf " ${NC} │ %b%-18s${NC}│ %b%-18s${NC}│ %b%-19s${NC}│\n" "$p" "[22] DERISTA PANEL" "$p" ""                 "$p" ""
+printf " ${NC} │ %b%-18s${NC}│ %b%-18s${NC}│ %b%-19s${NC}│\n" "$p" "[22] DERISTAKU"       "$p" ""                 "$p" ""
 echo -e " ${NC} ╰════════════════════════════════════════════════════════════╯"
 echo -e " ${NC} ╭════════════════════════════════════════════════════════════╮"
 echo -e " ${NC} │\033[0;37m Script Version $YELL= \033[0;37m LIFETIME - Dendi Kusnandi 083193730628 "
@@ -218,7 +218,7 @@ m-system
 ;;
 22)
 clear
-m-derista
+m-deristaku
 ;;
 0 | 00)
 exit 0

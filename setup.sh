@@ -960,7 +960,7 @@ function menu(){
     print_install "Memasang Menu Packet"
     mkdir -p /usr/local/sbin /opt/autoxray/menu
     mkdir -p /etc/autoscript-vip
-    MENU_FILES="addhost addss addssh addtr addvless addws asu autobackup autokill autoreboot backup bw ceklim cekss cekssh cektr cekvless cekws change-color clearcache clearlog delexp delss delssh deltr delvless delws fixcert kacuk kontol limitspeed lock m-derista m-noob m-slowdns m-sshws m-ssws m-system m-trojan m-vless m-vmess member menu menu-backup prot renewss renewssh renewtr renewvless renewws restart restore run sdo speedtest tendang trial trialss trialtr trialvless trialws udepe unlock update-menu xp"
+    MENU_FILES="addhost addss addssh addtr addvless addws asu autobackup autokill autoreboot backup bw ceklim cekss cekssh cektr cekvless cekws change-color clearcache clearlog delexp delss delssh deltr delvless delws fixcert kacuk kontol limitspeed lock m-deristaku m-noob m-slowdns m-sshws m-ssws m-system m-trojan m-vless m-vmess member menu menu-backup prot renewss renewssh renewtr renewvless renewws restart restore run sdo speedtest tendang trial trialss trialtr trialvless trialws udepe unlock update-menu xp"
     for file in $MENU_FILES; do
         fetch_file "menu/$file" "/usr/local/sbin/$file" >/dev/null 2>&1 || { print_error "Menu $file tidak ditemukan"; exit 1; }
         chmod +x "/usr/local/sbin/$file"
@@ -1090,6 +1090,68 @@ print_install "Enable Service"
     clear
 }
 
+# Pasang Panel Deristaku otomatis (dilewati bila sudah terpasang).
+function ins_deristaku(){
+    clear
+    print_install "Memasang Panel Deristaku"
+    if [ -f /etc/deristaku/deristaku.env ]; then
+        print_ok "Panel Deristaku sudah terpasang, pengaturan lama dipertahankan."
+        return 0
+    fi
+    local src_dir=/root/deristaku-src
+    local tmpdir archive_name archive_url
+    if [ -f "${SCRIPT_DIR}/deristaku/deploy/install.sh" ]; then
+        mkdir -p "$src_dir"
+        cp -a "${SCRIPT_DIR}/deristaku/." "$src_dir/"
+    else
+        tmpdir=$(mktemp -d) || { print_error "Gagal membuat folder sementara"; return 0; }
+        archive_url="${REPO_ARCHIVE:-https://github.com/dendikusnandi/autoscript-vip/archive/refs/heads/main.tar.gz}"
+        if ! curl --retry 3 --connect-timeout 20 -fsSL "$archive_url" -o "$tmpdir/src.tar.gz" || ! tar -xzf "$tmpdir/src.tar.gz" -C "$tmpdir" 2>/dev/null; then
+            rm -rf -- "$tmpdir"
+            print_error "Gagal mengunduh source Panel Deristaku. Pasang ulang lewat menu [22] Deristaku Panel."
+            return 0
+        fi
+        archive_name=$(find "$tmpdir" -maxdepth 2 -type d -name deristaku | head -n1)
+        if [ -z "$archive_name" ] || [ ! -f "$archive_name/deploy/install.sh" ]; then
+            rm -rf -- "$tmpdir"
+            print_error "Source Panel Deristaku tidak ditemukan di arsip repo."
+            return 0
+        fi
+        rm -rf -- "$src_dir"
+        mkdir -p "$src_dir"
+        cp -a "$archive_name/." "$src_dir/"
+        rm -rf -- "$tmpdir"
+    fi
+
+    local domain zone vps_ip
+    domain=$(cat /etc/xray/domain 2>/dev/null | tr -d '[:space:]')
+    [ -n "$domain" ] || domain=$(cat /root/domain 2>/dev/null | tr -d '[:space:]')
+    if [ -n "$domain" ]; then
+        local labels
+        labels=$(awk -F. '{print NF}' <<< "$domain")
+        if [ "$labels" -ge 3 ]; then
+            zone=$(awk -F. '{print $(NF-1)"."$NF}' <<< "$domain")
+        else
+            zone="$domain"
+        fi
+    else
+        zone="dendikusnandi.my.id"
+    fi
+    vps_ip="${IP:-$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src"){print $(i+1); exit}}')}"
+    [ -n "$vps_ip" ] || vps_ip="157.15.125.110"
+
+    local panel_domain="deristaku.${zone}"
+    print_install "Menyiapkan Panel Deristaku (${panel_domain})"
+    if PANEL_PORT=8090 PANEL_NGINX_HTTP_PORT=2052 PANEL_NGINX_HTTPS_PORT=2053 \
+        VPS_IP="$vps_ip" DEFAULT_ZONE="$zone" PANEL_DOMAIN="$panel_domain" \
+        bash "$src_dir/deploy/install.sh"; then
+        print_success "Panel Deristaku terpasang (port 8090, nginx 2052/2053)"
+    else
+        print_error "Panel Deristaku gagal dipasang. Coba lagi lewat menu [22] Deristaku Panel -> Install/Update."
+        return 0
+    fi
+}
+
 # Fingsi Install Script
 function instal(){
 clear
@@ -1119,6 +1181,7 @@ clear
     gotop
     profile
     enable_services
+    ins_deristaku
     restart_system
 }
 instal

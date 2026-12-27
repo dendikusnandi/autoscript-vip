@@ -1,6 +1,0 @@
-node_modules/
-dist/
-.derista-data/
-.derista-test-data/
-*.log
-.DS_Store

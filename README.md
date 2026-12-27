@@ -80,6 +80,7 @@ apt update -y && apt install -y wget curl ca-certificates && wget -q https://raw
 ```
 
 > ✅ Saat diminta **`Masukan Domain`**, masukkan subdomain Anda (contoh: `sg1.domain.com`), lalu tunggu proses selesai hingga VPS reboot otomatis.
+> ✅ Panel **Deristaku** (menunya juga) otomatis terpasang di akhir `setup.sh` — panel di port `8090`, nginx `2052/2053`, subdomain default `deristaku.<domain>`. Kalau panel sudah pernah terpasang, langkah ini dilewati sehingga data & password lama tetap aman. Setelah instalasi, cukup isi API token Cloudflare lewat menu **[22] DERISTAKU** → `[7] Token Cloudflare` dan ganti password lewat `[6] Password Admin` (atau langsung di panel web).
 
 ---
 
@@ -121,12 +122,12 @@ apt update -y && apt install -y wget curl ca-certificates && wget -q https://raw
 - Cek log server: `journalctl -u server -n 50 --no-pager`
 - Server dnstt sudah dipatch agar menerima payload handshake dari klien SlowDNS (lihat `slowdns/dnstt-allow-client-payload.patch`).
 
-## 🧭 PANEL DERISTA MANAGER
+## 🧭 PANEL DERISTAKU MANAGER
 
 Panel web untuk mengelola mapping port ke subdomain (Cloudflare + nginx) dan aplikasi PM2 di VPS.
 
-- Buka dari menu utama opsi **[22] DERISTA PANEL** atau ketik `m-derista` di terminal.
-- Menu ini khusus **pengaturan panel Derista**:
+- Buka dari menu utama opsi **[22] DERISTAKU PANEL** atau ketik `m-deristaku` di terminal.
+- Menu ini khusus **pengaturan panel Deristaku**:
   1. Install / Update Panel
   2. Restart Panel
   3. Start / Stop Panel
@@ -137,27 +138,27 @@ Panel web untuk mengelola mapping port ke subdomain (Cloudflare + nginx) dan apl
   8. Log Panel (50/150 baris, hanya error/warning, atau ikuti langsung)
   9. Cek IP VPS, Port & Layanan
 - Kelola PM2, mapping port, dan mapping subdomain aplikasi dilakukan di **panel web**.
-- Urutan awal: **[7] set/token Cloudflare dulu**, baru **[5] atur subdomain**. Saat subdomain diganti, record DNS dan konfigurasi nginx untuk subdomain lama otomatis dihapus (backup nginx lama disimpan di `/root/derista-backup`).
+- Urutan awal: **[7] set/token Cloudflare dulu**, baru **[5] atur subdomain**. Saat subdomain diganti, record DNS dan konfigurasi nginx untuk subdomain lama otomatis dihapus (backup nginx lama disimpan di `/root/deristaku-backup`).
 - Perintah Linux langsung (tanpa menu):
 
 ```bash
-bash /opt/derista/deploy/panel-config.sh status
-bash /opt/derista/deploy/panel-config.sh check
-bash /opt/derista/deploy/panel-config.sh logs 50 errors
-bash /opt/derista/deploy/panel-config.sh cf-token show
-bash /opt/derista/deploy/panel-config.sh cf-token zones
-bash /opt/derista/deploy/panel-config.sh cf-token set
-bash /opt/derista/deploy/panel-config.sh cf-token reveal
-bash /opt/derista/deploy/panel-config.sh cf-token delete
-bash /opt/derista/deploy/panel-config.sh set-domain --dry-run
-bash /opt/derista/deploy/panel-config.sh set-domain
-bash /opt/derista/deploy/panel-config.sh cleanup-domain lama.domainmo.com
-bash /opt/derista/deploy/panel-config.sh set-password
-bash /opt/derista/deploy/panel-config.sh restart
+bash /opt/deristaku/deploy/panel-config.sh status
+bash /opt/deristaku/deploy/panel-config.sh check
+bash /opt/deristaku/deploy/panel-config.sh logs 50 errors
+bash /opt/deristaku/deploy/panel-config.sh cf-token show
+bash /opt/deristaku/deploy/panel-config.sh cf-token zones
+bash /opt/deristaku/deploy/panel-config.sh cf-token set
+bash /opt/deristaku/deploy/panel-config.sh cf-token reveal
+bash /opt/deristaku/deploy/panel-config.sh cf-token delete
+bash /opt/deristaku/deploy/panel-config.sh set-domain --dry-run
+bash /opt/deristaku/deploy/panel-config.sh set-domain
+bash /opt/deristaku/deploy/panel-config.sh cleanup-domain lama.domainmo.com
+bash /opt/deristaku/deploy/panel-config.sh set-password
+bash /opt/deristaku/deploy/panel-config.sh restart
 ```
 
-- Data panel tersimpan di `/var/lib/derista/db.json`, konfigurasi di `/etc/derista/derista.env`, service systemd `derista`.
-- Di menu panel web, pilih folder aplikasi lalu pilih file skrip yang mau dijalankan (mis. `derista.js` vs `bots.js`), dan detail (argumen, port, dependensi) menyesuaikan file terpilih.
+- Data panel tersimpan di `/var/lib/deristaku/db.json`, konfigurasi di `/etc/deristaku/deristaku.env`, service systemd `deristaku`.
+- Di menu panel web, pilih folder aplikasi lalu pilih file skrip yang mau dijalankan (mis. `deristaku.js` vs `bots.js`), dan detail (argumen, port, dependensi) menyesuaikan file terpilih.
 
 ---
 

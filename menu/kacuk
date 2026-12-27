@@ -140,7 +140,7 @@ do
                     echo "$USER $IP"  >> /tmp/login-udp-db1.txt;
 done
 sed -i '/^[[:digit:]]/d' /tmp/login-udp-db1.txt
-sed -i '/[[:digit:]]$/!d' /tmp/login-udp-db1.txtt
+sed -i '/[[:digit:]]$/!d' /tmp/login-udp-db1.txt
 sed -i "d" /tmp/login-udp-fix.txt
 cat /tmp/login-udp-db1.txt | sort | uniq > /tmp/login-udp-fix.txt
 clear
