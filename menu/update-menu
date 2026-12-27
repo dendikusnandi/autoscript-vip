@@ -42,7 +42,7 @@ valid_script() {
     local f="$1"
     [ -s "$f" ] || return 1
     head -c 2 "$f" | grep -q '^#!' || return 1
-    grep -q '404: Not Found\|<html' "$f" && return 1
+    head -c 64 "$f" | grep -qiE '<html|doctype|404: Not Found' && return 1
     return 0
 }
 
@@ -58,7 +58,8 @@ fetch_menu() {
 clear
 printf '\n'
 ui_header "UPDATE MENU AUTOSCRIPT-VIP" "Unduh langsung dari URL GitHub"
-ui_kv "Sumber" "raw.githubusercontent.com/dendikusnandi/autoscript-vip"
+ui_kv "Sumber" "GitHub · dendikusnandi/autoscript-vip"
+ui_kv "URL" "raw.githubusercontent.com"
 ui_kv "Total menu" "${#MENU_FILES[@]} file"
 ui_sep
 ui_title "Memproses menu..."
@@ -80,7 +81,7 @@ for name in "${MENU_FILES[@]}"; do
     fi
     for dir in "${TARGETS[@]}"; do
         [ -d "$dir" ] || mkdir -p "$dir"
-        cp "$src" "$dir/$name" 2>/dev/null && chmod +x "$dir/$name" 2>/dev/null
+        install -m 755 "$src" "$dir/.$name.tmp" 2>/dev/null && mv -f "$dir/.$name.tmp" "$dir/$name" 2>/dev/null
     done
 done
 
