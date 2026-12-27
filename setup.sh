@@ -960,12 +960,13 @@ function menu(){
     print_install "Memasang Menu Packet"
     mkdir -p /usr/local/sbin /opt/autoxray/menu
     mkdir -p /etc/autoscript-vip
-    MENU_FILES="addhost addss addssh addtr addvless addws asu autobackup autokill autoreboot backup bw ceklim cekss cekssh cektr cekvless cekws change-color clearcache clearlog delexp delss delssh deltr delvless delws fixcert kacuk kontol limitspeed lock m-deristaku m-noob m-slowdns m-sshws m-ssws m-system m-trojan m-vless m-vmess member menu menu-backup prot renewss renewssh renewtr renewvless renewws restart restore run sdo speedtest tendang trial trialss trialtr trialvless trialws udepe ui unlock update-menu xp"
+    MENU_FILES="addhost addss addssh addtr addvless addws asu autobackup autokill autoreboot backup bw ceklim cekss cekssh cektr cekvless cekws clearcache clearlog delexp delss delssh deltr delvless delws fixcert kacuk kontol limitspeed lock m-deristaku m-noob m-slowdns m-sshws m-ssws m-system m-trojan m-vless m-vmess member menu menu-backup prot renewss renewssh renewtr renewvless renewws restart restore run sdo speedtest tendang trial trialss trialtr trialvless trialws udepe ui unlock update-menu xp"
     for file in $MENU_FILES; do
         fetch_file "menu/$file" "/usr/local/sbin/$file" >/dev/null 2>&1 || { print_error "Menu $file tidak ditemukan"; exit 1; }
         chmod +x "/usr/local/sbin/$file"
         cp -f "/usr/local/sbin/$file" "/opt/autoxray/menu/$file"
     done
+    rm -f /usr/local/sbin/change-color /opt/autoxray/menu/change-color
     print_success "Menu Packet"
 }
 
@@ -1005,18 +1006,8 @@ cat >/etc/cron.d/xp_all <<-END
 		PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
 		0 1 * * * root /usr/local/sbin/backup
 	END
-    cat >/etc/cron.d/limit_ip <<-END
-		SHELL=/bin/sh
-		PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
-		*/2 * * * * root /usr/local/sbin/limit-ip
-	END
-    cat >/etc/cron.d/limit_ip2 <<-END
-		SHELL=/bin/sh
-		PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
-		*/2 * * * * root /usr/bin/limit-ip
-	END
+    rm -f /etc/cron.d/limit_ip /etc/cron.d/limit_ip2 /etc/cron.d/log.xray
     echo "*/1 * * * * root echo -n > /var/log/nginx/access.log" >/etc/cron.d/log.nginx
-    echo "*/1 * * * * root echo -n > /var/log/xray/access.log" >>/etc/cron.d/log.xray
     service cron restart
     cat >/home/daily_reboot <<-END
 		5
@@ -1152,6 +1143,57 @@ function ins_deristaku(){
     fi
 }
 
+# Pasang engine limit IP & kuota (service limit-ip, tanpa cron lama)
+function ins_limit(){
+    clear
+    print_install "Memasang Limit IP & Kuota"
+    fetch_file "media/limit-ip" "/usr/local/sbin/limit-ip" >/dev/null 2>&1 || true
+    chmod 755 /usr/local/sbin/limit-ip 2>/dev/null || true
+    mkdir -p /etc/kyt/limit/ssh/ip /etc/limit /var/lib/limit-ip
+    cat >/etc/systemd/system/limit-ip.service <<'EOF'
+[Unit]
+Description=Limit IP & Kuota autoscript-vip (Xray + SSH)
+After=network-online.target xray.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/limit-ip daemon
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    for old in vmip vlip trip limitvmess limitvless limittrojan limitshadowsocks; do
+        systemctl disable --now "$old" >/dev/null 2>&1 || true
+        rm -f "/etc/systemd/system/${old}.service"
+    done
+    rm -f /usr/bin/limit-ip /etc/xray/limit.vmess /etc/xray/limit.vless /etc/xray/limit.trojan /etc/xray/limit.shadowsocks
+    rm -f /etc/cron.d/limit_ip /etc/cron.d/limit_ip2 /etc/cron.d/log.xray
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    systemctl enable limit-ip >/dev/null 2>&1 || true
+    systemctl restart limit-ip >/dev/null 2>&1 || true
+    print_success "Limit IP & Kuota"
+}
+
+# Hapus file source/sisa instalasi yang tidak dipakai lagi di VPS
+function cleanup_install(){
+    local src
+    rm -rf /root/deristaku-src /root/menu /root/media /root/deristaku /root/slowdns /root/gambar
+    rm -f /root/setup.sh /root/README.md /root/menu.zip /root/deristaku.zip /root/update.sh
+    src="$(readlink -f "${SCRIPT_DIR:-}" 2>/dev/null || true)"
+    case "$src" in
+        /root/* | /tmp/*)
+            if [ -f "$src/setup.sh" ] && [ -d "$src/menu" ]; then
+                [ "$src" != "/root" ] && rm -rf -- "$src"
+            fi
+            ;;
+    esac
+    rm -rf /tmp/autoxray.* /tmp/deristaku.* 2>/dev/null || true
+    print_success "Bersihkan file instalasi"
+}
+
 # Fingsi Install Script
 function instal(){
 clear
@@ -1180,8 +1222,10 @@ clear
     menu
     gotop
     profile
+    ins_limit
     enable_services
     ins_deristaku
+    cleanup_install
     restart_system
 }
 instal

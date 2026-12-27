@@ -1,67 +1,33 @@
 #!/bin/bash
-# Pustaka tampilan menu autoscript-vip "Biru Presisi".
-# Tema terang: latar #F4F6F9, teks #0F1620, aksen #1257D6 (256 warna).
+# Pustaka tampilan menu autoscript-vip "Warna Cerah".
+# Tema terang berwarna tetap: latar #d7d7ff, teks #121212, aksen biru/ungu/toska.
 # Latar dan warna teks diatur eksplisit supaya tetap jelas di semua terminal
-# (termasuk JuiceSSH di HP). Tema dibaca dari /etc/autoscript-vip/menu-theme.conf.
+# (termasuk JuiceSSH di HP). Warna tidak bisa diganti dari menu.
 
-UI_THEME_FILE="${UI_THEME_FILE:-/etc/autoscript-vip/menu-theme.conf}"
 UI_NOW=0
-UI_THEME_PRESET="biru"
+UI_THEME_NAME="Warna Cerah"
 
 _ui_sgr() { printf '\033[38;5;%sm' "$1"; }
 _ui_bg()  { printf '\033[48;5;%sm' "$1"; }
 
-_ui_load_conf() {
-    [ -r "$UI_THEME_FILE" ] || return 0
-    local preset=""
-    preset=$(sed -n 's/^UI_THEME_PRESET="\{0,1\}\([a-z]*\)"\{0,1\}$/\1/p' "$UI_THEME_FILE" 2>/dev/null | head -n1)
-    [ -n "$preset" ] || return 0
-    case "$preset" in biru|toska|zamrud|violet|amber|coral|malam|abu) UI_THEME_PRESET="$preset" ;; esac
-}
-
-# ui_theme_colors <preset> -> set token warna 256 warna (tidak menyimpan)
-ui_theme_colors() {
-    local p="$1"
-    case "$p" in
-        biru)   UI_THEME_NAME="Biru Presisi" ;;
-        toska)  UI_THEME_NAME="Toska Segar" ;;
-        zamrud) UI_THEME_NAME="Zamrud Modern" ;;
-        violet) UI_THEME_NAME="Violet Elegan" ;;
-        amber)  UI_THEME_NAME="Amber Hangat" ;;
-        coral)  UI_THEME_NAME="Coral Tegas" ;;
-        malam)  UI_THEME_NAME="Malam Neon" ;;
-        abu)    UI_THEME_NAME="Monokrom Terang" ;;
-        *) return 1 ;;
-    esac
+# Palet 256 warna. Semua teks >= 4.5:1 di atas latar 189, badge putih >= 4.5:1.
+_ui_set_theme() {
     UI_B=$'\033[1m'
-    if [ "$p" = "malam" ]; then
-        UI_BG=$(_ui_bg 235); UI_TEXT=$(_ui_sgr 255); UI_MUTED=$(_ui_sgr 250); UI_DIM=$(_ui_sgr 247)
-        UI_ACCENT=$(_ui_sgr 51); UI_ACCENT2=$(_ui_sgr 45); UI_OK=$(_ui_sgr 82); UI_WARN=$(_ui_sgr 226)
-        UI_ERR=$(_ui_sgr 203); UI_HL=$(_ui_sgr 201); UI_BORDER=$(_ui_sgr 67)
-        UI_REDBG=$(_ui_bg 203)$(_ui_sgr 16); UI_GREENBG=$(_ui_bg 82)$(_ui_sgr 16); UI_WARMBG=$(_ui_bg 226)$(_ui_sgr 16)
-        UI_ACCBG=$(_ui_bg 51)$(_ui_sgr 16); UI_ACC2BG=$(_ui_bg 45)$(_ui_sgr 16); UI_HLBG=$(_ui_bg 201)$(_ui_sgr 16)
-        UI_MUTEDBG=$(_ui_bg 250)$(_ui_sgr 16); UI_DARKBG=$(_ui_bg 238)$(_ui_sgr 255)
-    else
-        UI_BG=$(_ui_bg 255); UI_TEXT=$(_ui_sgr 233); UI_MUTED=$(_ui_sgr 239); UI_DIM=$(_ui_sgr 242)
-        UI_OK=$(_ui_sgr 22); UI_WARN=$(_ui_sgr 94); UI_ERR=$(_ui_sgr 160); UI_HL=$(_ui_sgr 92)
-        case "$p" in
-            biru)   UI_ACCENT=$(_ui_sgr 26);  UI_ACCENT2=$(_ui_sgr 24);  UI_BORDER=$(_ui_sgr 67) ;;
-            toska)  UI_ACCENT=$(_ui_sgr 23);  UI_ACCENT2=$(_ui_sgr 24);  UI_BORDER=$(_ui_sgr 66) ;;
-            zamrud) UI_ACCENT=$(_ui_sgr 22);  UI_ACCENT2=$(_ui_sgr 22);  UI_BORDER=$(_ui_sgr 65) ;;
-            violet) UI_ACCENT=$(_ui_sgr 92);  UI_ACCENT2=$(_ui_sgr 91);  UI_BORDER=$(_ui_sgr 97) ;;
-            amber)  UI_ACCENT=$(_ui_sgr 94);  UI_ACCENT2=$(_ui_sgr 94);  UI_BORDER=$(_ui_sgr 131) ;;
-            coral)  UI_ACCENT=$(_ui_sgr 160); UI_ACCENT2=$(_ui_sgr 124); UI_BORDER=$(_ui_sgr 131) ;;
-            abu)    UI_ACCENT=$(_ui_sgr 239); UI_ACCENT2=$(_ui_sgr 240); UI_BORDER=$(_ui_sgr 243) ;;
-        esac
-        UI_REDBG=$(_ui_bg 160)$(_ui_sgr 231); UI_GREENBG=$(_ui_bg 22)$(_ui_sgr 231); UI_WARMBG=$(_ui_bg 94)$(_ui_sgr 231)
-        UI_ACCBG=$(_ui_bg 26)$(_ui_sgr 231); UI_ACC2BG=$(_ui_bg 24)$(_ui_sgr 231); UI_HLBG=$(_ui_bg 92)$(_ui_sgr 231)
-        UI_MUTEDBG=$(_ui_bg 250)$(_ui_sgr 233); UI_DARKBG=$(_ui_bg 238)$(_ui_sgr 255)
-    fi
+    UI_BG=$(_ui_bg 189); UI_TEXT=$(_ui_sgr 233); UI_MUTED=$(_ui_sgr 238); UI_DIM=$(_ui_sgr 240)
+    UI_ACCENT=$(_ui_sgr 25); UI_ACCENT2=$(_ui_sgr 23); UI_OK=$(_ui_sgr 22); UI_WARN=$(_ui_sgr 58)
+    UI_ERR=$(_ui_sgr 124); UI_HL=$(_ui_sgr 90); UI_BORDER=$(_ui_sgr 24)
+    UI_REDBG=$(_ui_bg 124)$(_ui_sgr 231); UI_GREENBG=$(_ui_bg 28)$(_ui_sgr 231); UI_WARMBG=$(_ui_bg 130)$(_ui_sgr 231)
+    UI_ACCBG=$(_ui_bg 26)$(_ui_sgr 231); UI_ACC2BG=$(_ui_bg 23)$(_ui_sgr 231); UI_HLBG=$(_ui_bg 92)$(_ui_sgr 231)
+    UI_MUTEDBG=$(_ui_bg 250)$(_ui_sgr 233); UI_DARKBG=$(_ui_bg 24)$(_ui_sgr 231)
+    UI_BADGE_FG=$'\033[38;5;231m'
+    UI_SEC_FG_ARR=( "$(_ui_sgr 25)" "$(_ui_sgr 91)" "$(_ui_sgr 23)" "$(_ui_sgr 22)" "$(_ui_sgr 58)" "$(_ui_sgr 124)" "$(_ui_sgr 90)" "$(_ui_sgr 24)" )
+    UI_SEC_BG_ARR=( $'\033[48;5;26m' $'\033[48;5;92m' $'\033[48;5;23m' $'\033[48;5;28m' $'\033[48;5;130m' $'\033[48;5;124m' $'\033[48;5;90m' $'\033[48;5;24m' )
     UI_RST=$'\033[0m'"$UI_BG$UI_TEXT"
     UI_C="$UI_ACCENT"; UI_G="$UI_OK"; UI_Y="$UI_WARN"; UI_R="$UI_ERR"; UI_M="$UI_HL"
+    _ui_reset_section
 }
 
-# Tema 16 warna: latar hitam + teks terang eksplisit (terminal non-256 warna)
+# Fallback 16 warna (terminal tanpa 256 warna): latar gelap + teks terang eksplisit
 _ui_theme_16() {
     UI_B=$'\033[1m'
     UI_BG=$'\033[40m'; UI_TEXT=$'\033[1;97m'; UI_MUTED=$'\033[97m'; UI_DIM=$'\033[37m'
@@ -70,28 +36,30 @@ _ui_theme_16() {
     UI_REDBG=$'\033[1;97;101m'; UI_GREENBG=$'\033[1;30;102m'; UI_WARMBG=$'\033[1;30;103m'
     UI_ACCBG=$'\033[1;30;106m'; UI_ACC2BG=$'\033[1;30;106m'; UI_HLBG=$'\033[1;30;105m'
     UI_MUTEDBG=$'\033[1;30;107m'; UI_DARKBG=$'\033[1;97;100m'
+    UI_BADGE_FG=$'\033[1;97m'
+    UI_SEC_FG_ARR=( $'\033[1;96m' $'\033[1;95m' $'\033[96m' $'\033[1;92m' $'\033[1;93m' $'\033[1;91m' $'\033[95m' $'\033[94m' )
+    UI_SEC_BG_ARR=( $'\033[44m' $'\033[44m' $'\033[44m' $'\033[44m' $'\033[44m' $'\033[44m' $'\033[44m' $'\033[44m' )
     UI_RST=$'\033[0m'"$UI_BG$UI_TEXT"
-    UI_THEME_NAME="Warna Dasar (16 warna)"
     UI_C="$UI_ACCENT"; UI_G="$UI_OK"; UI_Y="$UI_WARN"; UI_R="$UI_ERR"; UI_M="$UI_HL"
+    _ui_reset_section
 }
 
-ui_theme_load() {
-    local p="$1"
-    ui_theme_colors "$p" || return 1
-    UI_THEME_PRESET="$p"
-    _ui_set_legacy
-    _ui_map_build
+# Warna bagian: tiap kotak (ui_header) memakai warna berikutnya dari daftar
+_UI_SEC_I=0
+_ui_reset_section() {
+    _UI_SEC_I=0
+    UI_SEC="${UI_SEC_FG_ARR[0]}"
+    UI_SECBG="${UI_SEC_BG_ARR[0]}"
+    UI_BORDER="$UI_SEC"
 }
 
-# ui_theme_swatch <preset> -> 3 titik warna pratinjau tema
-ui_theme_swatch() {
-    local p="$1"
-    if [ "${UI_256:-0}" = "1" ]; then
-        ui_theme_colors "$p" || return 1
-    else
-        _ui_theme_16
-    fi
-    printf '%s●%s%s●%s%s●%s' "$UI_ACCENT" "$UI_RST" "$UI_OK" "$UI_RST" "$UI_WARN" "$UI_RST"
+_ui_next_section() {
+    local n=${#UI_SEC_FG_ARR[@]}
+    [ "$n" -gt 0 ] 2>/dev/null || return 0
+    UI_SEC="${UI_SEC_FG_ARR[$((_UI_SEC_I % n))]}"
+    UI_SECBG="${UI_SEC_BG_ARR[$((_UI_SEC_I % n))]}"
+    UI_BORDER="$UI_SEC"
+    _UI_SEC_I=$((_UI_SEC_I + 1))
 }
 
 _ui_set_legacy() {
@@ -117,61 +85,16 @@ _ui_set_legacy() {
 }
 
 # ---------------------------------------------------------------------------
-# Tema warna
-# ---------------------------------------------------------------------------
-# ui_theme_apply <nama|nomor>
-ui_theme_apply() {
-    local p
-    case "$1" in
-        1|biru|Biru*)      p=biru ;;
-        2|toska|Toska*)    p=toska ;;
-        3|zamrud|Zamrud*)  p=zamrud ;;
-        4|violet|Violet*)  p=violet ;;
-        5|amber|Amber*)    p=amber ;;
-        6|coral|Coral*)    p=coral ;;
-        7|malam|Malam*)    p=malam ;;
-        8|abu|Abu*|mono*)  p=abu ;;
-        *) return 1 ;;
-    esac
-    UI_THEME_PRESET="$p"
-    if [ "${UI_256:-0}" = "1" ]; then
-        ui_theme_load "$p"
-        ui_theme_save
-    else
-        ui_theme_colors "$p" >/dev/null 2>&1 || true
-        ui_theme_save
-        _ui_theme_16
-        _ui_set_legacy
-        _ui_map_build
-    fi
-}
-
-ui_theme_save() {
-    mkdir -p "$(dirname "$UI_THEME_FILE")" 2>/dev/null || true
-    cat > "$UI_THEME_FILE" <<EOF
-# Tema tampilan menu autoscript-vip (diatur lewat menu Colour)
-UI_THEME_NAME="${UI_THEME_NAME:-Biru Presisi}"
-UI_THEME_PRESET="$UI_THEME_PRESET"
-EOF
-}
-
-ui_theme_reset() {
-    ui_theme_apply biru
-}
-
-ui_theme_current() {
-    printf '%s\n' "${UI_THEME_NAME:-Biru Presisi}"
-}
-
-# ---------------------------------------------------------------------------
 # Lebar & inisialisasi
 # ---------------------------------------------------------------------------
 _ui_detect_width() {
     local cols="${COLUMNS:-}" c=""
     if [ -t 1 ]; then
         c=$(stty size < /dev/tty 2>/dev/null | awk '{print $2}')
-        [ -n "$c" ] && cols="$c"
-        if [ -z "$cols" ]; then cols=$(tput cols 2>/dev/null || true); fi
+        if [ -n "$c" ] && [ "$c" -gt 0 ] 2>/dev/null; then cols="$c"; fi
+        if [ -z "$cols" ] || [ "$cols" -le 0 ] 2>/dev/null; then
+            cols=$(tput cols 2>/dev/null || true)
+        fi
     fi
     case "$cols" in ''|*[!0-9]*) cols=60 ;; esac
     UI_WIDTH=$(( (cols - 3) / 2 * 2 ))
@@ -242,16 +165,20 @@ ui_line() { _ui_rep '─' "$UI_WIDTH"; }
 # ui_blank -> baris kosong dengan latar tema
 ui_blank() { printf '%s\033[K\n' "$UI_BG"; }
 
-# ui_header "JUDUL" ["subjudul"]
+# ui_header "JUDUL" ["subjudul"] -> kotak judul dengan badge berwarna
 ui_header() {
-    local w=$((UI_WIDTH - 2)) line p
+    local w=$((UI_WIDTH - 2)) line p pad
+    _ui_next_section
     line="$(ui_line)"
-    _ui_cut "$1" "$w"; _ui_pad "$_UI_OUT" "$w"; p=$_UI_PAD
+    _ui_cut "$1" "$((w - 4))"; p=" $_UI_OUT "; _ui_len "$p"
+    pad=$((w - _UI_N))
+    [ "$pad" -lt 0 ] && pad=0
     printf ' %s╭%s╮%s%s\n' "$UI_BORDER" "$line" "$UI_RST" "$UI_EOL"
-    printf ' %s│%s %s%s%s %s│%s%s\n' "$UI_BORDER" "$UI_ACCENT" "$UI_B" "$p" "$UI_RST" "$UI_BORDER" "$UI_RST" "$UI_EOL"
+    printf ' %s│ %s%s%s%s%*s %s│%s%s\n' \
+        "$UI_BORDER" "$UI_SECBG" "$UI_BADGE_FG" "$UI_B" "$p" "$pad" "" "$UI_BORDER" "$UI_RST" "$UI_EOL"
     if [ -n "${2:-}" ]; then
         _ui_cut "$2" "$w"; _ui_pad "$_UI_OUT" "$w"
-        printf ' %s│%s %s%s%s %s│%s%s\n' "$UI_BORDER" "$UI_ACCENT2" "$UI_MUTED" "$_UI_PAD" "$UI_RST" "$UI_BORDER" "$UI_RST" "$UI_EOL"
+        printf ' %s│%s %s%s%s %s│%s%s\n' "$UI_BORDER" "$UI_MUTED" "$UI_MUTED" "$_UI_PAD" "$UI_RST" "$UI_BORDER" "$UI_RST" "$UI_EOL"
     fi
     printf ' %s├%s┤%s%s\n' "$UI_BORDER" "$line" "$UI_RST" "$UI_EOL"
 }
@@ -294,17 +221,22 @@ ui_item() {
     local lw=$((UI_WIDTH - 8)) num="$1" lp color="${3:-$UI_TEXT}"
     _ui_cut "$2" "$lw"; _ui_pad "$_UI_OUT" "$lw"; lp=$_UI_PAD
     printf ' %s│%s  %s[%2s]%s %s%s%s %s│%s%s\n' \
-        "$UI_BORDER" "$UI_ACCENT" "$UI_HL" "$num" "$UI_RST" "$color" "$lp" "$UI_RST" "$UI_BORDER" "$UI_RST" "$UI_EOL"
+        "$UI_BORDER" "$UI_ACCENT" "$UI_B$UI_HL" "$num" "$UI_RST" "$color" "$lp" "$UI_RST" "$UI_BORDER" "$UI_RST" "$UI_EOL"
 }
 
 # ui_item2 "n1" "Label 1" "n2" "Label 2" -> dua kolom
 ui_item2() {
+    if [ "$UI_WIDTH" -lt 44 ]; then
+        ui_item "$1" "$2"
+        ui_item "$3" "$4"
+        return
+    fi
     local L=$(( UI_WIDTH / 2 - 7 )) p1 p2
     _ui_cut "$2" "$L"; _ui_pad "$_UI_OUT" "$L"; p1=$_UI_PAD
     _ui_cut "$4" "$L"; _ui_pad "$_UI_OUT" "$L"; p2=$_UI_PAD
     printf ' %s│%s  %s[%2s]%s %s%s%s %s[%2s]%s %s%s%s %s│%s%s\n' \
-        "$UI_BORDER" "$UI_ACCENT" "$UI_HL" "$1" "$UI_RST" "$UI_TEXT" "$p1" "$UI_RST" \
-        "$UI_HL" "$3" "$UI_RST" "$UI_TEXT" "$p2" "$UI_RST" "$UI_BORDER" "$UI_RST" "$UI_EOL"
+        "$UI_BORDER" "$UI_ACCENT" "$UI_B$UI_HL" "$1" "$UI_RST" "$UI_TEXT" "$p1" "$UI_RST" \
+        "$UI_B$UI_HL" "$3" "$UI_RST" "$UI_TEXT" "$p2" "$UI_RST" "$UI_BORDER" "$UI_RST" "$UI_EOL"
 }
 
 # ui_title "Teks" -> judul bagian di luar kotak
@@ -521,20 +453,23 @@ _ui_init() {
             esac
         fi
         [ -n "${UI_WIDTH:-}" ] || _ui_detect_width
-        _ui_load_conf
         if [ "$UI_256" = "1" ]; then
-            ui_theme_load "$UI_THEME_PRESET"
+            _ui_set_theme
         else
             _ui_theme_16
-            _ui_set_legacy
-            _ui_map_build
         fi
+        _ui_set_legacy
+        _ui_map_build
         trap 'printf "\033[0m"' EXIT
     else
+        UI_EOL=""
+        [ -n "${UI_WIDTH:-}" ] || _ui_detect_width
         UI_B=""; UI_BG=""; UI_TEXT=""; UI_ACCENT=""; UI_ACCENT2=""; UI_MUTED=""; UI_DIM=""
-        UI_OK=""; UI_WARN=""; UI_ERR=""; UI_HL=""; UI_BORDER=""; UI_RST=""; UI_THEME_NAME=""
+        UI_OK=""; UI_WARN=""; UI_ERR=""; UI_HL=""; UI_BORDER=""; UI_RST=""
         UI_REDBG=""; UI_GREENBG=""; UI_WARMBG=""; UI_ACCBG=""; UI_ACC2BG=""; UI_HLBG=""; UI_MUTEDBG=""; UI_DARKBG=""
         UI_C=""; UI_G=""; UI_Y=""; UI_R=""; UI_M=""
+        UI_SEC=""; UI_SECBG=""; UI_BADGE_FG=""; _UI_SEC_I=0
+        UI_SEC_FG_ARR=(); UI_SEC_BG_ARR=()
         _ui_map_build
     fi
 }

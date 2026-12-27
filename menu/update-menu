@@ -1,12 +1,13 @@
 #!/bin/bash
-# Perbarui semua berkas menu dari GitHub autoscript-vip (fallback salinan lokal).
+# Perbarui semua berkas menu langsung dari URL GitHub autoscript-vip.
 
 for _ui in /usr/local/sbin/ui /opt/autoxray/menu/ui "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")/ui"; do
     [ -f "$_ui" ] && { . "$_ui"; break; }
 done
 type ui_header >/dev/null 2>&1 || { echo "Pustaka UI (ui) belum terpasang."; exit 1; }
 
-REPO="https://raw.githubusercontent.com/dendikusnandi/autoscript-vip/main/menu"
+RAW="https://raw.githubusercontent.com/dendikusnandi/autoscript-vip/main"
+REPO="$RAW/menu"
 LOCAL_SRC="$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")"
 TARGETS=(/usr/local/sbin /opt/autoxray/menu)
 TMP=$(mktemp -d)
@@ -14,19 +15,40 @@ trap 'rm -rf "$TMP"' EXIT
 
 MENU_FILES=(
     ui menu addhost addssh addss addtr addvless addws asu autobackup autokill autoreboot
-    backup bw ceklim cekss cekssh cektr cekvless cekws change-color clearcache clearlog
+    backup bw ceklim cekss cekssh cektr cekvless cekws clearcache clearlog
     delexp delss delssh deltr delvless delws fixcert kacuk kontol limitspeed lock m-deristaku
     m-noob m-slowdns m-sshws m-ssws m-system m-trojan m-vless m-vmess member menu-backup prot
     renewss renewssh renewtr renewvless renewws restart restore run sdo speedtest tendang
     trial trialss trialtr trialvless trialws udepe unlock update-menu xp
 )
+# File lama yang tidak dipakai lagi (satu tema warna tetap)
+OBSOLETE=(change-color)
+EXTRA_FILES=("media/limit-ip:/usr/local/sbin/limit-ip")
+
+download() {
+    local url="$1" out="$2"
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL --connect-timeout 15 --max-time 60 -o "$out" "$url" && [ -s "$out" ] && return 0
+    fi
+    if command -v wget >/dev/null 2>&1; then
+        wget -q -T 15 --tries=1 -O "$out" "$url" && [ -s "$out" ] && return 0
+    fi
+    rm -f "$out"
+    return 1
+}
+
+# Pastikan isi unduhan benar-benar script, bukan halaman 404/HTML
+valid_script() {
+    local f="$1"
+    [ -s "$f" ] || return 1
+    head -c 2 "$f" | grep -q '^#!' || return 1
+    grep -q '404: Not Found\|<html' "$f" && return 1
+    return 0
+}
 
 fetch_menu() {
     local name="$1" out="$TMP/$name"
-    if command -v wget >/dev/null 2>&1 && wget -q -T 15 --tries=1 -O "$out" "$REPO/$name" && [ -s "$out" ]; then
-        return 0
-    fi
-    if command -v curl >/dev/null 2>&1 && curl -fsSL --connect-timeout 15 --max-time 60 -o "$out" "$REPO/$name" && [ -s "$out" ]; then
+    if download "$REPO/$name" "$out" && valid_script "$out"; then
         return 0
     fi
     rm -f "$out"
@@ -35,8 +57,8 @@ fetch_menu() {
 
 clear
 printf '\n'
-ui_header "UPDATE MENU AUTOSCRIPT-VIP" "Sinkron dari GitHub · fallback salinan lokal"
-ui_kv "Sumber" "github.com/dendikusnandi/autoscript-vip"
+ui_header "UPDATE MENU AUTOSCRIPT-VIP" "Unduh langsung dari URL GitHub"
+ui_kv "Sumber" "raw.githubusercontent.com/dendikusnandi/autoscript-vip"
 ui_kv "Total menu" "${#MENU_FILES[@]} file"
 ui_sep
 ui_title "Memproses menu..."
@@ -48,7 +70,7 @@ for name in "${MENU_FILES[@]}"; do
     src="$TMP/$name"
     if fetch_menu "$name"; then
         ok=$((ok + 1))
-    elif [ -f "$LOCAL_SRC/$name" ] && [ "$LOCAL_SRC/$name" != "$TMP/$name" ]; then
+    elif [ -f "$LOCAL_SRC/$name" ] && valid_script "$LOCAL_SRC/$name"; then
         cp "$LOCAL_SRC/$name" "$src"
         lokal=$((lokal + 1))
     else
@@ -62,6 +84,21 @@ for name in "${MENU_FILES[@]}"; do
     done
 done
 
+for old in "${OBSOLETE[@]}"; do
+    for dir in "${TARGETS[@]}"; do
+        rm -f "$dir/$old"
+    done
+done
+
+for item in "${EXTRA_FILES[@]}"; do
+    rel="${item%%:*}"
+    dest="${item#*:}"
+    if download "$RAW/$rel" "$TMP/extra" && valid_script "$TMP/extra"; then
+        install -m 755 "$TMP/extra" "$dest" 2>/dev/null && systemctl restart limit-ip >/dev/null 2>&1
+    fi
+    rm -f "$TMP/extra"
+done
+
 clear
 printf '\n'
 ui_header "HASIL UPDATE MENU"
@@ -73,7 +110,7 @@ if [ "$gagal" -gt 0 ]; then
     ui_sep
     ui_row "Menu gagal: ${gagal_list[*]:0:40}"
 fi
-ui_footer "Semua menu memakai tema: ${UI_THEME_NAME:-Biru Presisi}"
+ui_footer "Warna menu tetap: ${UI_THEME_NAME:-Warna Cerah} · tidak bisa diubah"
 
 ui_pause "Tekan tombol apa saja untuk kembali ke menu..."
 clear

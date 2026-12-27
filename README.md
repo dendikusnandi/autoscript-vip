@@ -80,7 +80,9 @@ apt update -y && apt install -y wget curl ca-certificates && wget -q https://raw
 ```
 
 > ✅ Saat diminta **`Masukan Domain`**, masukkan subdomain Anda (contoh: `sg1.domain.com`), lalu tunggu proses selesai hingga VPS reboot otomatis.
-> ✅ Panel **Deristaku** (menunya juga) otomatis terpasang di akhir `setup.sh` — panel di port `8090`, nginx `2052/2053`, subdomain default `deristaku.<domain>`. Kalau panel sudah pernah terpasang, langkah ini dilewati sehingga data & password lama tetap aman. Setelah instalasi, cukup isi API token Cloudflare lewat menu **[22] DERISTAKU** → `[7] Token Cloudflare` dan ganti password lewat `[6] Password Admin` (atau langsung di panel web).
+> ✅ Panel **Deristaku** (menunya juga) otomatis terpasang di akhir `setup.sh` — panel di port `8090`, nginx `2052/2053`, subdomain default `deristaku.<domain>`. Kalau panel sudah pernah terpasang, langkah ini dilewati sehingga data & password lama tetap aman. Setelah instalasi, cukup isi API token Cloudflare lewat menu **[21] DERISTAKU** → `[7] Token Cloudflare` dan ganti password lewat `[6] Password Admin` (atau langsung di panel web).
+> ✅ Setelah instalasi selesai, file sisa pemasangan (`setup.sh`, source panel/skrip sementara) otomatis dihapus dari `/root` supaya VPS tetap bersih.
+> ✅ Engine **`limit-ip`** (service systemd) otomatis aktif untuk limit IP & kuota Xray dan SSH. Nilai `0` atau tanpa file limit = **unlimited**, pelanggaran dicatat di `/root/log-limit.txt` dan tampil di menu Cek Limit.
 
 ---
 
@@ -108,7 +110,9 @@ apt update -y && apt install -y wget curl ca-certificates && wget -q https://raw
 - 🚦 **Limit IP, Quota, & Speed** — Kontrol pemakaian user
 - 🔄 **Auto Reboot, Auto Delete Expired, & Auto Backup** (Lokal / Google Drive)
 - 🧠 **Swap Memory 1GB & BBR** — Optimasi RAM & jaringan
-- 🎨 **Custom Menu Color** — 8 preset tema cerah lewat `change-color` (opsi 11 COLOUR di menu utama), tersimpan di `/etc/autoscript-vip/menu-theme.conf`
+- 🎨 **Menu Warna Cerah** — satu tema tetap yang rapi & berwarna (latar terang, teks jelas, badge warna berganti tiap bagian); menu warna terpisah sudah dihapus karena warna tidak diubah dari menu
+- 🧭 **Menu Utama 21 opsi** — info akun & **user online** (OpenSSH, Dropbear, OpenVPN) tampil di menu utama, opsi `[11] UPDATE MENU` mengunduh semua menu langsung dari URL GitHub
+- 🛡️ **Limit IP & Kuota aktif** — `limit-ip` (service systemd) menegakkan limit IP/multi-login dan kuota untuk Xray (vmess/vless/trojan/shadowsocks) dan SSH; `0` = unlimited, pelanggaran tampil di `/root/log-limit.txt` dan menu Cek Limit
 
 ---
 
@@ -126,7 +130,7 @@ apt update -y && apt install -y wget curl ca-certificates && wget -q https://raw
 
 Panel web untuk mengelola mapping port ke subdomain (Cloudflare + nginx) dan aplikasi PM2 di VPS.
 
-- Buka dari menu utama opsi **[22] DERISTAKU PANEL** atau ketik `m-deristaku` di terminal.
+- Buka dari menu utama opsi **[21] DERISTAKU** atau ketik `m-deristaku` di terminal.
 - Menu ini khusus **pengaturan panel Deristaku**:
   1. Install / Update Panel
   2. Restart Panel
