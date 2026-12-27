@@ -253,7 +253,8 @@ export function AppearanceCard({ theme, onPreview, onSettingsChange }: Appearanc
               </div>
             ) : (
               <p className="field-hint contrast-note">
-                <IconInfo size={14} /> Warna aksen otomatis disesuaikan untuk teks dan tombol agar kontras minimal 4.5:1.
+                <IconInfo size={14} /> Kontras teks dan latar minimal 4.5:1. Warna aksen otomatis disesuaikan untuk teks dan
+                tombol.
               </p>
             )}
           </div>
