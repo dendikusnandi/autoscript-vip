@@ -1,75 +1,61 @@
 #!/bin/bash
-# ==========================================
-# Color
-RED='\033[0;31m'
-NC='\033[0m'
-GREEN='\033[0;32m'
-ORANGE='\033[0;33m'
-BLUE='\033[0;34m'
-PURPLE='\033[0;35m'
-CYAN='\033[0;36m'
-LIGHT='\033[0;37m'
-# ==========================================
-# Getting
-MYIP=$(wget -qO- ipinfo.io/ip);
-echo "Checking VPS"
-IZIN=$( curl ipinfo.io/ip | grep $MYIP )
-if [ $MYIP = $MYIP ]; then
-echo -e "${NC}${GREEN}Permission Accepted...${NC}"
-else
-echo -e "${NC}${RED}Permission Denied!${NC}";
-echo -e "${NC}${LIGHT}Fuck You!!"
-exit 0
-fi
-clear
-Green_font_prefix="\033[32m" && Red_font_prefix="\033[31m" && Green_background_prefix="\033[42;37m" && Red_background_prefix="\033[41;37m" && Font_color_suffix="\033[0m"
-Info="${Green_font_prefix}[ON]${Font_color_suffix}"
-Error="${Red_font_prefix}[OFF]${Font_color_suffix}"
-cek=$(cat /home/limit)
-NIC=$(ip -o $ANU -4 route show to default | awk '{print $5}');
-function start () {
-echo -e "Limit Speed All Service"
-read -p "Set maximum download rate (in Kbps): " down
-read -p "Set maximum upload rate (in Kbps): " up
-if [[ -z "$down" ]] && [[ -z "$up" ]]; then
-echo > /dev/null 2>&1
-else
-echo "Start Configuration"
-sleep 0.5
-wondershaper -a $NIC -d $down -u $up > /dev/null 2>&1
-systemctl enable --now wondershaper.service
-echo "start" > /home/limit
-echo "Done"
-fi
-}
-function stop () {
-wondershaper -ca $NIC
-systemctl stop wondershaper.service
-echo "Stop Configuration"
-sleep 0.5
-echo > /home/limit
-echo "Done"
-}
-if [[ "$cek" = "start" ]]; then
-sts="${Info}"
-else
-sts="${Error}"
-fi
-clear
-echo -e "=================================="
-echo -e "    Limit Bandwidth Speed $sts    "
-echo -e "=================================="
-echo -e "[1]. Start Limit"
-echo -e "[2]. Stop Limit"
-echo -e "==============================="
-read -rp "Please Enter The Correct Number : " -e num
-if [[ "$num" = "1" ]]; then
-start
-elif [[ "$num" = "2" ]]; then
-stop
-else
-clear
-echo " You Entered The Wrong Number"
-menu
-fi
+# Limit bandwidth VPS (wondershaper)
+for _ui in /usr/local/sbin/ui /opt/autoxray/menu/ui "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")/ui"; do
+    [ -f "$_ui" ] && { . "$_ui"; break; }
+done
+type ui_header >/dev/null 2>&1 || { echo "Pustaka UI (ui) belum terpasang. Jalankan Update Menu."; exit 1; }
 
+NIC=$(ip -o -4 route show to default 2>/dev/null | awk '{print $5}' | head -n1)
+
+start_limit() {
+    if ! command -v wondershaper >/dev/null 2>&1; then
+        ui_err "wondershaper belum terpasang."
+        return 1
+    fi
+    if [ -z "$NIC" ]; then
+        ui_err "Interface jaringan tidak ditemukan."
+        return 1
+    fi
+    ui_prompt "Maksimal download (Kbps)" down
+    ui_prompt "Maksimal upload (Kbps)" up
+    if [ -z "$down" ] && [ -z "$up" ]; then
+        ui_warn "Dibatalkan (nilai kosong)."
+        return 0
+    fi
+    wondershaper -a "$NIC" -d "$down" -u "$up" >/dev/null 2>&1
+    systemctl enable --now wondershaper.service >/dev/null 2>&1 || true
+    echo "start" > /home/limit
+    ui_ok "Limit speed aktif di interface $NIC (down ${down:-0} Kbps, up ${up:-0} Kbps)"
+}
+
+stop_limit() {
+    wondershaper -ca "$NIC" >/dev/null 2>&1 || true
+    systemctl stop wondershaper.service >/dev/null 2>&1 || true
+    echo > /home/limit
+    ui_ok "Limit speed dimatikan."
+}
+
+clear
+cek=$(cat /home/limit 2>/dev/null)
+if [ "$cek" = "start" ]; then
+    status="ON"; status_color="$UI_G"
+else
+    status="OFF"; status_color="$UI_R"
+fi
+ui_header "LIMIT SPEED" "Atur batas bandwidth VPS"
+ui_kv "Interface" "${NIC:--}"
+ui_kv "Status Limit" "$status" "$status_color"
+ui_sep
+ui_item 1 "Start Limit"
+ui_item 2 "Stop Limit"
+ui_item 0 "Kembali ke Menu Utama"
+ui_footer "Dendi Kusnandi · 083193730628"
+
+ui_prompt "Pilih menu [0-2]" num
+case "$num" in
+1) clear; start_limit; ui_pause; exec limitspeed ;;
+2) clear; stop_limit; ui_pause; exec limitspeed ;;
+0) clear; exec menu ;;
+x | X) exit 0 ;;
+*) clear; exec limitspeed ;;
+esac

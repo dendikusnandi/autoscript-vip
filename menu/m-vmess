@@ -1,4 +1,9 @@
 #!/bin/bash
+# Pustaka UI autoscript-vip
+for _ui in /usr/local/sbin/ui /opt/autoxray/menu/ui "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")/ui"; do
+    [ -f "$_ui" ] && { . "$_ui"; break; }
+done
+type ui_header >/dev/null 2>&1 || { echo "Pustaka UI (ui) belum terpasang. Jalankan Update Menu."; exit 1; }
 
 NC='\033[0;37m' 
 PURPLE='\033[0;34m' 
@@ -186,36 +191,30 @@ NUMBER_OF_CLIENTS=$(grep -c -E "^### " "/etc/vmess/.vmess.db")
     
 }
 clear
-echo -e "${PURPLE}┌─────────────────────────────────────────────────┐${NC}"
-echo -e "${PURPLE}│\e[1;97;101m                   VMESS MENU                    ${PURPLE}│$NC"
-echo -e "${PURPLE}└─────────────────────────────────────────────────┘${NC}"
-echo -e "${PURPLE}┌─────────────────────────────────────────────────┐${NC}"
-echo -e "     ${PURPLE}[${BIWhite}1${PURPLE}]${NC} Create Vmess Account     "
-echo -e "     ${PURPLE}[${BIWhite}2${PURPLE}]${NC} Trial Vmess Account     "
-echo -e "     ${PURPLE}[${BIWhite}3${PURPLE}]${NC} Delete Account Vmess     "
-echo -e "     ${PURPLE}[${BIWhite}4${PURPLE}]${NC} Renew Account Vmess     "
-echo -e "     ${PURPLE}[${BIWhite}5${PURPLE}]${NC} Cek User Login Vmess     "
-echo -e "     ${PURPLE}[${BIWhite}6${PURPLE}]${NC} Cek User Vmess     "
-echo -e "     ${PURPLE}[${BIWhite}7${PURPLE}]${NC} Change Limit Bw User Vmess     "
-echo -e "     ${PURPLE}[${BIWhite}8${PURPLE}]${NC} Change Limit Ip User Vmess     "
-echo -e "     ${PURPLE}[${BIWhite}0${PURPLE}]${NC} Back To Menu     "
-echo -e ""
-echo -e "     \e[1;97;101m✶ Install by Dendi Kusnandi 083193730628 083193730628 ✶ ${PURPLE} "
-echo -e "${PURPLE}└──────────────────────────────────────────────────┘${NC}"
-echo ""
-read -p " Select menu : " opt || exit 0
-echo -e ""
-case $opt in
-1) clear ; addws ;;
-2) clear ; trialws ;;
-3) clear ; delws ;;
-4) clear ; renewws;;
-5) clear ; cekws ;;
-6) clear ; userws ;;
-7) clear ; asu ;;
-8) clear ; editlimit ;;
-0) clear ; menu ;;
-x) exit ;;
-*) echo -e "" ; echo " Klik Enter Balik Menu" ; sleep 1 ; menu ;;
+ui_header "MENU VMESS" "Kelola akun VMess (WebSocket / gRPC)"
+ui_item 1 "Create VMess Account"
+ui_item 2 "Trial VMess Account"
+ui_item 3 "Delete VMess Account"
+ui_item 4 "Renew VMess Account"
+ui_item 5 "Cek User Login VMess"
+ui_item 6 "Cek Semua User VMess"
+ui_item 7 "Change Limit Bandwidth VMess"
+ui_item 8 "Change Limit IP VMess"
+ui_item 0 "Kembali ke Menu Utama"
+ui_footer "Dendi Kusnandi · 083193730628"
+
+ui_prompt "Pilih menu [0-8]" opt
+case "$opt" in
+1) clear; addws ;;
+2) clear; trialws ;;
+3) clear; delws ;;
+4) clear; renewws ;;
+5) clear; cekws ;;
+6) clear; userws ;;
+7) clear; asu ;;
+8) clear; editlimit ;;
+0) clear; menu ;;
+x | X) exit 0 ;;
+*) clear; m-vmess ;;
 esac
 

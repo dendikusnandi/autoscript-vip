@@ -1,0 +1,94 @@
+#!/bin/bash
+# Pustaka tampilan menu autoscript-vip (dipakai bersama oleh menu-menu).
+# Tidak mengubah variabel warna milik menu (COLOR_CONF); memakai awalan UI_.
+
+if [ -t 1 ]; then
+    UI_B=$'\033[1m'
+    UI_DIM=$'\033[0;90m'
+    UI_C=$'\033[1;36m'
+    UI_G=$'\033[1;32m'
+    UI_Y=$'\033[1;33m'
+    UI_R=$'\033[1;31m'
+    UI_M=$'\033[1;35m'
+    UI_RST=$'\033[0m'
+else
+    UI_B=""; UI_DIM=""; UI_C=""; UI_G=""; UI_Y=""; UI_R=""; UI_M=""; UI_RST=""
+fi
+UI_WIDTH=${UI_WIDTH:-60}
+
+_ui_rep() {
+    local ch="$1" n="$2" out=""
+    while [ "$n" -gt 0 ]; do out+="$ch"; n=$((n - 1)); done
+    printf '%s' "$out"
+}
+
+# ui_header "JUDUL" ["subjudul"]
+ui_header() {
+    local title="${1:0:58}" sub="${2:0:58}" line
+    line="$(_ui_rep '─' "$UI_WIDTH")"
+    printf ' %s╭%s╮%s\n' "$UI_C" "$line" "$UI_RST"
+    printf ' %s│%s %s%-58s%s %s│%s\n' "$UI_C" "$UI_Y" "$UI_B" "$title" "$UI_RST" "$UI_C" "$UI_RST"
+    if [ -n "$sub" ]; then
+        printf ' %s│%s %s%-58s%s %s│%s\n' "$UI_C" "$UI_RST" "$UI_DIM" "$sub" "$UI_RST" "$UI_C" "$UI_RST"
+    fi
+    printf ' %s├%s┤%s\n' "$UI_C" "$line" "$UI_RST"
+}
+
+# ui_sep  -> garis pemisah di dalam kotak
+ui_sep() {
+    printf ' %s├%s┤%s\n' "$UI_C" "$(_ui_rep '─' "$UI_WIDTH")" "$UI_RST"
+}
+
+# ui_footer ["catatan"]
+ui_footer() {
+    local note="${1:0:58}" line
+    line="$(_ui_rep '─' "$UI_WIDTH")"
+    if [ -n "$note" ]; then
+        printf ' %s├%s┤%s\n' "$UI_C" "$line" "$UI_RST"
+        printf ' %s│%s %s%-58s%s %s│%s\n' "$UI_C" "$UI_RST" "$UI_DIM" "$note" "$UI_RST" "$UI_C" "$UI_RST"
+    fi
+    printf ' %s╰%s╯%s\n' "$UI_C" "$line" "$UI_RST"
+}
+
+# ui_row  -> baris teks umum di dalam kotak
+ui_row() {
+    printf ' %s│%s %-58s %s│%s\n' "$UI_C" "$UI_RST" "${1:0:58}" "$UI_C" "$UI_RST"
+}
+
+# ui_kv "Label" "Nilai" [warna_nilai]
+ui_kv() {
+    local label="${1:0:14}" value="${2:0:40}" color="${3:-$UI_G}"
+    printf ' %s│%s %s%-14s%s %s: %s%-41s%s %s│%s\n' \
+        "$UI_C" "$UI_RST" "$UI_DIM" "$label" "$UI_RST" "$UI_C" "$color" "$value" "$UI_RST" "$UI_C" "$UI_RST"
+}
+
+# ui_item "NOMOR" "Label" [aktif]
+ui_item() {
+    local num="$1" label="${2:0:51}" flag="${3:-}"
+    printf ' %s│%s  [%s%2s%s] %-51s %s│%s\n' \
+        "$UI_C" "$UI_RST" "$UI_Y" "$num" "$UI_RST" "$label" "$UI_C" "$UI_RST"
+}
+
+# ui_prompt "Teks" [kembalian]
+ui_prompt() {
+    printf '\n  %s❯%s %s : ' "$UI_C" "$UI_RST" "$1"
+    read -r "$2" || exit 0
+}
+
+# ui_pause ["Teks"]
+ui_pause() {
+    local msg="${1:-Tekan tombol apa saja untuk kembali...}"
+    echo
+    read -n 1 -s -r -p "  $msg" || exit 0
+    echo
+}
+
+# ui_ok / ui_warn / ui_err
+ui_ok()   { printf '  %s✔%s %s\n' "$UI_G" "$UI_RST" "$*"; }
+ui_warn() { printf '  %s!%s %s\n' "$UI_Y" "$UI_RST" "$*"; }
+ui_err()  { printf '  %s✘%s %s\n' "$UI_R" "$UI_RST" "$*"; }
+
+# ui_title "Teks" -> judul bagian di luar kotak
+ui_title() {
+    printf '  %s%s%s%s\n' "$UI_B" "$UI_C" "$1" "$UI_RST"
+}

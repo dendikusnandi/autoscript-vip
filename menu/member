@@ -1,41 +1,31 @@
 #!/bin/bash
-# ==========================================
-# Color
-RED='\033[0;31m'
-NC='\033[0m'
-GREEN='\033[0;32m'
-ORANGE='\033[0;33m'
-BLUE='\033[0;34m'
-PURPLE='\033[0;35m'
-CYAN='\033[0;36m'
-LIGHT='\033[0;37m'
-# ==========================================
-# Getting
-MYIP=$(wget -qO- ipinfo.io/ip);
+# Daftar semua member SSH
+for _ui in /usr/local/sbin/ui /opt/autoxray/menu/ui "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")/ui"; do
+    [ -f "$_ui" ] && { . "$_ui"; break; }
+done
+type ui_header >/dev/null 2>&1 || { echo "Pustaka UI (ui) belum terpasang. Jalankan Update Menu."; exit 1; }
+
 clear
-echo -e "\033[1;93m┌──────────────────────────────────────────┐\033[0m"
-echo "   USERNAME       EXP DATE         STATUS"
-echo -e "\033[1;93m└──────────────────────────────────────────┘\033[0m"
-echo -e "\033[1;93m┌──────────────────────────────────────────┐\033[0m"
-while read expired
-do
-AKUN="$(echo $expired | cut -d: -f1)"
-ID="$(echo $expired | grep -v nobody | cut -d: -f3)"
-exp="$(chage -l $AKUN | grep "Account expires" | awk -F": " '{print $2}')"
-status="$(passwd -S $AKUN | awk '{print $2}' )"
-if [[ $ID -ge 1000 ]]; then
-if [[ "$status" = "L" ]]; then
- printf "%-17s %2s %-17s %2s \n" "  $AKUN" "$exp   " "LOCKED${NORMAL}"
-else
- printf "%-17s %2s %-17s %2s \n" "  $AKUN" "$exp   " "UNLOCKED${NORMAL}"
-fi
-fi
+ui_header "MEMBER SSH" "Daftar akun SSH terdaftar"
+printf ' %s│%s %-18s %-18s %-12s %s│%s\n' "$UI_C" "$UI_RST" "USERNAME" "EXPIRED" "STATUS" "" "$UI_C" "$UI_RST"
+ui_sep
+jumlah=0
+while IFS=: read -r akun _ uid _ _ _ shell; do
+    [ -n "$akun" ] || continue
+    [ "$uid" -ge 1000 ] 2>/dev/null || continue
+    [ "$akun" = "nobody" ] && continue
+    exp="$(chage -l "$akun" 2>/dev/null | grep "Account expires" | awk -F": " '{print $2}')"
+    status="$(passwd -S "$akun" 2>/dev/null | awk '{print $2}')"
+    if [ "$status" = "L" ]; then
+        st="${UI_R}LOCKED${UI_RST}"
+    else
+        st="${UI_G}UNLOCKED${UI_RST}"
+    fi
+    printf ' %s│%s %-18s %-18s %b %s│%s\n' "$UI_C" "$UI_RST" "$akun" "${exp:--}" "$st" "" "$UI_C" "$UI_RST"
+    jumlah=$((jumlah + 1))
 done < /etc/passwd
-JUMLAH="$(awk -F: '$3 >= 1000 && $1 != "nobody" {print $1}' /etc/passwd | wc -l)"
-echo -e "\033[1;93m└──────────────────────────────────────────┘\033[0m"
-echo -e "\033[1;93m┌──────────────────────────────────────────┐\033[0m"
-echo "   Account number: $JUMLAH   user"
-echo -e "\033[1;93m└──────────────────────────────────────────┘\033[0m"
-echo -e ""
-read -p " pres ENTER Back To Menu"
-menu
+ui_sep
+ui_row "$(printf ' Total akun: %s' "$jumlah")"
+ui_footer "Dendi Kusnandi · 083193730628"
+ui_pause "Tekan tombol apa saja untuk kembali..."
+exec menu

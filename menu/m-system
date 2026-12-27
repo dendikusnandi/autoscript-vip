@@ -1,126 +1,154 @@
 #!/bin/bash
+# Menu ekstra / manajemen system autoscript-vip
+for _ui in /usr/local/sbin/ui /opt/autoxray/menu/ui "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")/ui"; do
+    [ -f "$_ui" ] && { . "$_ui"; break; }
+done
+type ui_header >/dev/null 2>&1 || { echo "Pustaka UI (ui) belum terpasang. Jalankan Update Menu."; exit 1; }
 
-NC='\033[0;37m'
-PURPLE='\033[0;34m'
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-ORANGE='\033[0;33m'
-BIWhite='\033[1;97m'  
-red() { echo -e "\\033[31;1m${*}\\033[0m"; }
-clear
-clear
+BASE="${REPO:-https://raw.githubusercontent.com/dendikusnandi/autoscript-vip/main/}"
+
+# Pastikan nginx.conf tetap meng-include folder panel Deristaku bila sudah terpasang.
+pastikan_include_panel() {
+    [ -d /etc/nginx/deristaku.d ] || return 0
+    grep -q 'deristaku\.d/\*\.conf' /etc/nginx/nginx.conf 2>/dev/null && return 0
+    awk -v inc="    include /etc/nginx/deristaku.d/*.conf;" '
+        { lines[NR] = $0 }
+        END {
+            last = 0
+            for (i = NR; i >= 1; i--) if (lines[i] ~ /^[[:space:]]*}[[:space:]]*$/) { last = i; break }
+            for (i = 1; i <= NR; i++) { if (i == last) print inc; print lines[i] }
+        }
+    ' /etc/nginx/nginx.conf > /tmp/nginx.conf.tmp && cat /tmp/nginx.conf.tmp > /etc/nginx/nginx.conf
+    rm -f /tmp/nginx.conf.tmp
+}
 
 function cok(){
-clear
-echo -e " Installing Dropbear 2017..."
-wget -q -O /etc/issue.net "https://raw.githubusercontent.com/dendikusnandi/autoscript-vip/main/media/issue.net" || true
-wget -q -O /etc/default/dropbear "https://raw.githubusercontent.com/dendikusnandi/autoscript-vip/main/media/dropbear.conf"
-chmod +x /etc/default/dropbear
-if wget -q -O /tmp/dropbear-2017.sh "https://raw.githubusercontent.com/dendikusnandi/autoscript-vip/main/media/dropbear-2017.sh"; then
-  bash /tmp/dropbear-2017.sh
-else
-  echo -e " Gagal mengunduh installer Dropbear 2017."
-fi
-rm -f /tmp/dropbear-2017.sh
-read -n 1 -s -r -p "Press any key to back on menu" || exit 0
-    m-system
+    clear
+    ui_header "FIX DROPBEAR" "Pasang ulang Dropbear 2017"
+    wget -q --max-time 30 -O /etc/issue.net "${BASE}media/issue.net" || true
+    wget -q --max-time 30 -O /etc/default/dropbear "${BASE}media/dropbear.conf" || ui_err "Gagal mengunduh konfigurasi dropbear"
+    chmod +x /etc/default/dropbear 2>/dev/null || true
+    if wget -q --max-time 60 -O /tmp/dropbear-2017.sh "${BASE}media/dropbear-2017.sh"; then
+        bash /tmp/dropbear-2017.sh
+        ui_ok "Dropbear 2017 selesai dipasang"
+    else
+        ui_err "Gagal mengunduh installer Dropbear 2017."
+    fi
+    rm -f /tmp/dropbear-2017.sh
+    ui_pause
+    exec m-system
 }
+
 function asu(){
-clear
-echo -e " -------------------------"
-echo -e " \e[1;97;101m  Fix Haproxy & Nginx    ${NC}   "
-echo -e " ------------------------- "
-echo -e ""
-echo -e " Install by Dendi Kusnandi 083193730628 083193730628 "
-echo -e ""
-read -p " Masukin Domainya : " -e domain || exit 0
-
-rm -fr /etc/xray/domain
-echo "${domain}" > /etc/xray/domain
-systemctl stop haproxy
-systemctl stop nginx
-wget -O /etc/haproxy/haproxy.cfg "https://raw.githubusercontent.com/dendikusnandi/autoscript-vip/main/media/haproxy.cfg" >/dev/null 2>&1
-wget -O /etc/nginx/conf.d/xray.conf "https://raw.githubusercontent.com/dendikusnandi/autoscript-vip/main/media/xray.conf" >/dev/null 2>&1
-sed -i "s/xxx/${domain}/g" /etc/haproxy/haproxy.cfg
-sed -i "s/xxx/${domain}/g" /etc/nginx/conf.d/xray.conf
-curl https://raw.githubusercontent.com/dendikusnandi/autoscript-vip/main/media/nginx.conf > /etc/nginx/nginx.conf
-
-cat /etc/xray/xray.crt /etc/xray/xray.key | tee /etc/haproxy/hap.pem
-
-systemctl restart nginx
-systemctl restart haproxy
-
-read -n 1 -s -r -p "Press any key to back on menu" || exit 0
-    m-system
-    
+    clear
+    ui_header "FIX HAPROXY & NGINX" "Set ulang konfigurasi haproxy, nginx, dan domain"
+    ui_prompt "Masukkan domain" domain
+    domain=$(echo "$domain" | tr -d '[:space:]')
+    if ! echo "$domain" | grep -qE '^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'; then
+        ui_err "Domain tidak valid: $domain"
+        ui_pause
+        exec m-system
+    fi
+    printf '%s\n' "$domain" > /etc/xray/domain
+    systemctl stop haproxy nginx 2>/dev/null || true
+    if ! wget -q --max-time 30 -O /etc/haproxy/haproxy.cfg "${BASE}media/haproxy.cfg" \
+        || ! wget -q --max-time 30 -O /etc/nginx/conf.d/xray.conf "${BASE}media/xray.conf" \
+        || ! wget -q --max-time 30 -O /etc/nginx/nginx.conf "${BASE}media/nginx.conf"; then
+        ui_err "Gagal mengunduh konfigurasi. Periksa koneksi VPS."
+        systemctl restart nginx haproxy 2>/dev/null || true
+        ui_pause
+        exec m-system
+    fi
+    sed -i "s/xxx/${domain}/g" /etc/haproxy/haproxy.cfg
+    sed -i "s/xxx/${domain}/g" /etc/nginx/conf.d/xray.conf
+    pastikan_include_panel
+    if [ -f /etc/xray/xray.crt ] && [ -f /etc/xray/xray.key ]; then
+        cat /etc/xray/xray.crt /etc/xray/xray.key > /etc/haproxy/hap.pem
+    fi
+    if nginx -t >/dev/null 2>&1; then
+        systemctl restart nginx haproxy
+        ui_ok "Haproxy & Nginx berhasil dikonfigurasi ulang"
+    else
+        ui_err "nginx -t gagal, konfigurasi tidak dijalankan. Cek: nginx -t"
+        nginx -t
+    fi
+    ui_pause
+    exec m-system
 }
 
 function ngik(){
-clear
-rm -f /etc/nginx/nginx.conf
-rm -f /etc/nginx/conf.d/xray.conf
-rm -f /etc/haproxy/haproxy.cfg >/dev/null 2>&1
-wget https://raw.githubusercontent.com/dendikusnandi/autoscript-vip/main/media/xray.conf -O /etc/nginx/conf.d/xray.conf
-wget https://raw.githubusercontent.com/dendikusnandi/autoscript-vip/main/media/nginx.conf -O /etc/nginx/nginx.conf
-wget https://raw.githubusercontent.com/dendikusnandi/autoscript-vip/main/media/haproxy.cfg -O /etc/haproxy/haproxy.cfg
-wget https://raw.githubusercontent.com/dendikusnandi/autoscript-vip/main/media/tun.conf -O /usr/bin/tun.conf
-cat /etc/xray/xray.crt /etc/xray/xray.key | tee /etc/haproxy/hap.pem
-domain=$(cat /etc/xray/domain)
-sed -i "s/xxx/${domain}/g" /etc/haproxy/haproxy.cfg
-sed -i "s/xxx/${domain}/g" /etc/nginx/conf.d/xray.conf
-systemctl restart nginx haproxy ws xray; systemctl restart openvpn-server@server-tcp openvpn-server@server-udp >/dev/null 2>&1 || true
-echo -e "\033[0;37m Successfully Fix All Service\033[0m"
-sleep 2
-menu
+    clear
+    ui_header "FIX ALL SERVICE" "Unduh ulang konfigurasi nginx, haproxy, tun"
+    wget -q --max-time 30 -O /etc/nginx/conf.d/xray.conf "${BASE}media/xray.conf" || { ui_err "Gagal unduh xray.conf"; ui_pause; exec m-system; }
+    wget -q --max-time 30 -O /etc/nginx/nginx.conf "${BASE}media/nginx.conf" || { ui_err "Gagal unduh nginx.conf"; ui_pause; exec m-system; }
+    wget -q --max-time 30 -O /etc/haproxy/haproxy.cfg "${BASE}media/haproxy.cfg" || { ui_err "Gagal unduh haproxy.cfg"; ui_pause; exec m-system; }
+    wget -q --max-time 30 -O /usr/bin/tun.conf "${BASE}media/tun.conf" || true
+    pastikan_include_panel
+    if [ -f /etc/xray/xray.crt ] && [ -f /etc/xray/xray.key ]; then
+        cat /etc/xray/xray.crt /etc/xray/xray.key > /etc/haproxy/hap.pem
+    fi
+    domain=$(cat /etc/xray/domain 2>/dev/null)
+    sed -i "s/xxx/${domain}/g" /etc/haproxy/haproxy.cfg
+    sed -i "s/xxx/${domain}/g" /etc/nginx/conf.d/xray.conf
+    if nginx -t >/dev/null 2>&1; then
+        systemctl restart nginx haproxy ws xray 2>/dev/null || true
+        systemctl restart openvpn-server@server-tcp openvpn-server@server-udp >/dev/null 2>&1 || true
+        ui_ok "Semua service berhasil diperbaiki"
+    else
+        ui_err "nginx -t gagal. Cek: nginx -t"
+        nginx -t
+    fi
+    ui_pause
+    exec menu
 }
 
 function hapus(){
-clear
-rm -rf /etc/xray/config.json
-rm -rf /etc/nginx/conf.d/xray.conf
-wget -q -O /etc/nginx/conf.d/xray.conf "https://raw.githubusercontent.com/dendikusnandi/autoscript-vip/main/media/xray.conf"
-wget -q -O /etc/xray/config.json "https://raw.githubusercontent.com/dendikusnandi/autoscript-vip/main/media/config.json"
-systemctl restart nginx xray
-sleep 2
-menu
+    clear
+    ui_header "HAPUS ALL USER VRAY" "Reset config Xray & nginx ke default"
+    ui_warn "Semua akun Xray (VMess/VLESS/Trojan/SS) akan terhapus."
+    ui_prompt "Ketik YA untuk lanjut" konfirm
+    if [ "$konfirm" != "YA" ]; then
+        ui_ok "Dibatalkan."
+        ui_pause
+        exec m-system
+    fi
+    rm -f /etc/xray/config.json /etc/nginx/conf.d/xray.conf
+    wget -q --max-time 30 -O /etc/nginx/conf.d/xray.conf "${BASE}media/xray.conf" || true
+    wget -q --max-time 30 -O /etc/xray/config.json "${BASE}media/config.json" || ui_err "Gagal unduh config.json"
+    systemctl restart nginx xray 2>/dev/null || true
+    ui_ok "Akun Xray dibersihkan."
+    ui_pause
+    exec menu
 }
 
 clear
-echo -e "\033[1;93m┌──────────────────────────────────────────┐\033[0m"
-echo -e "\033[1;93m│\e[1;97;101m          MENU MANAGER SYSTEM             $NC"
-echo -e "\033[1;93m└──────────────────────────────────────────┘\033[0m"
-echo -e "\033[1;93m┌──────────────────────────────────────────┐\033[0m"
-echo -e "\033[1;93m│  ${grenbo}1.${NC} \033[0;36mCLEAR CACHE${NC}"
-echo -e "\033[1;93m│  ${grenbo}2.${NC} \033[0;36mCLEAR LOG ${NC}"
-echo -e "\033[1;93m│  ${grenbo}3.${NC} \033[0;36mAUTO SET REBOOT${NC}"
-echo -e "\033[1;93m│  ${grenbo}4.${NC} \033[0;36mMONITOR BANWITH${NC}"
-echo -e "\033[1;93m│  ${grenbo}5.${NC} \033[0;36mLIMIT SPEED${NC}"
-echo -e "\033[1;93m│  ${grenbo}6.${NC} \033[0;36mCREAT SLOWDNS${NC}"
-echo -e "\033[1;93m│  ${grenbo}7.${NC} \033[0;36mFIX DROPBEAR${NC}"
-echo -e "\033[1;93m│  ${grenbo}8.${NC} \033[0;36mFIX Haproxy Nginx${NC}"
-echo -e "\033[1;93m│  ${grenbo}9.${NC} \033[0;36mFIX All Service ${NC}"
-echo -e "\033[1;93m│  ${grenbo}10.${NC}\033[0;36mHapus All User Vray  ${NC}"
-echo -e "\033[1;93m│  ${grenbo}0.${NC} \033[0;36mBack Menu${NC}"
-echo -e "\033[1;93m└──────────────────────────────────────────┘\033[0m"
-echo -e " "
-echo -e "   \e[1;97;101m✶ Install by Dendi Kusnandi 083193730628 083193730628 ✶ ${NC} "
-echo -e " ${PURPLE}└──────────────────────────────────────────────┘${NC}"
-echo ""
-read -p " Select menu : " opt || exit 0
-echo -e ""
-case $opt in
-1) clear ; clearcache ;;
-2) clear ; clearlog ;;
-3) clear ; autoreboot ;;
-4) clear ; bw ;;
-5) clear ; limitspeed ;;
-6) clear ; sdo ;;
-7) clear ; cok ;;
-8) clear ; asu ;;
-9) clear ; ngik ;;
-10) clear ; hapus ;;
-0) clear ; menu ;;
-x) exit ;;
-*) echo -e "" ; echo "Press any key to back on menu" ; sleep 1 ; menu ;;
-esac
+ui_header "MENU EKSTRA / SYSTEM" "Perawatan, perbaikan, dan utilitas VPS"
+ui_item 1 "Clear Cache"
+ui_item 2 "Clear Log"
+ui_item 3 "Auto Set Reboot"
+ui_item 4 "Monitor Bandwidth"
+ui_item 5 "Limit Speed"
+ui_item 6 "Create SlowDNS"
+ui_item 7 "Fix Dropbear 2017"
+ui_item 8 "Fix Haproxy & Nginx"
+ui_item 9 "Fix All Service"
+ui_item 10 "Hapus Semua User Xray"
+ui_item 0 "Kembali ke Menu Utama"
+ui_footer "Dendi Kusnandi · 083193730628"
 
+ui_prompt "Pilih menu [0-10]" opt
+case "$opt" in
+1) clear; clearcache ;;
+2) clear; clearlog ;;
+3) clear; autoreboot ;;
+4) clear; bw ;;
+5) clear; limitspeed ;;
+6) clear; sdo ;;
+7) cok ;;
+8) asu ;;
+9) ngik ;;
+10) hapus ;;
+0) clear; exec menu ;;
+x | X) exit 0 ;;
+*) clear; exec m-system ;;
+esac

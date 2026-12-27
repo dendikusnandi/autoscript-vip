@@ -1,22 +1,49 @@
 #!/bin/bash
-set -e
+# Update semua file menu autoscript-vip dari GitHub (fallback ke salinan lokal).
 BASE="${REPO:-https://raw.githubusercontent.com/dendikusnandi/autoscript-vip/main/}"
+C=$'\033[1;36m'; G=$'\033[1;32m'; Y=$'\033[1;33m'; R=$'\033[1;31m'; B=$'\033[1m'; D=$'\033[0;90m'; N=$'\033[0m'
+
 clear
-echo -e "\033[1;36m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-echo -e "        UPDATE MENU AUTOSCRIPT"
-echo -e "\033[1;36m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
-MENU_FILES="addhost addss addssh addtr addvless addws asu autobackup autokill autoreboot backup bw ceklim cekss cekssh cektr cekvless cekws change-color clearcache clearlog delexp delss delssh deltr delvless delws fixcert kacuk kontol limitspeed lock m-deristaku m-noob m-slowdns m-sshws m-ssws m-system m-trojan m-vless m-vmess member menu menu-backup prot renewss renewssh renewtr renewvless renewws restart restore run sdo speedtest tendang trial trialss trialtr trialvless trialws udepe unlock update-menu xp"
+echo
+echo " $C╭────────────────────────────────────────────────────────────╮$N"
+echo " $C│$N ${B}UPDATE MENU AUTOSCRIPT${N}                                     $C│$N"
+echo " $C├────────────────────────────────────────────────────────────┤$N"
+MENU_FILES="addhost addss addssh addtr addvless addws asu autobackup autokill autoreboot backup bw ceklim cekss cekssh cektr cekvless cekws change-color clearcache clearlog delexp delss delssh deltr delvless delws fixcert kacuk kontol limitspeed lock m-deristaku m-noob m-slowdns m-sshws m-ssws m-system m-trojan m-vless m-vmess member menu menu-backup prot renewss renewssh renewtr renewvless renewws restart restore run sdo speedtest tendang trial trialss trialtr trialvless trialws udepe ui unlock update-menu xp"
+
+mkdir -p /usr/local/sbin /opt/autoxray/menu
+ok=0; lokal=0; gagal=0
+TMP=$(mktemp)
 for file in $MENU_FILES; do
-    # Simpan perbaikan yang dikemas dalam ZIP saat menu di-update.
-    if [ -f "/opt/autoxray/menu/$file" ]; then
-        cp -f "/opt/autoxray/menu/$file" "/usr/local/sbin/$file"
-    elif command -v wget >/dev/null 2>&1; then
-        wget -q "${BASE}menu/$file" -O "/usr/local/sbin/$file"
-    else
-        curl -fsSL "${BASE}menu/$file" -o "/usr/local/sbin/$file"
+    unduh=0
+    if command -v wget >/dev/null 2>&1; then
+        wget -q --timeout=20 --tries=2 -O "$TMP" "${BASE}menu/$file" && [ -s "$TMP" ] && unduh=1
+    elif command -v curl >/dev/null 2>&1; then
+        curl -fsSL --max-time 20 "${BASE}menu/$file" -o "$TMP" && [ -s "$TMP" ] && unduh=1
     fi
-    chmod +x "/usr/local/sbin/$file"
+    if [ "$unduh" = "1" ]; then
+        install -m 755 "$TMP" "/usr/local/sbin/$file"
+        install -m 755 "$TMP" "/opt/autoxray/menu/$file"
+        ok=$((ok + 1))
+    else
+        src=""
+        [ -s "/opt/autoxray/menu/$file" ] && src="/opt/autoxray/menu/$file"
+        [ -z "$src" ] && [ -s "/usr/local/sbin/$file" ] && src="/usr/local/sbin/$file"
+        if [ -n "$src" ]; then
+            install -m 755 "$src" "/usr/local/sbin/$file"
+            install -m 755 "$src" "/opt/autoxray/menu/$file"
+            lokal=$((lokal + 1))
+        else
+            gagal=$((gagal + 1))
+        fi
+    fi
 done
-echo -e "\033[1;32mUpdate menu selesai.\033[0m"
+rm -f "$TMP"
+printf " $C│$N %s%-58s%s $C│$N\n" "$G" " Diperbarui dari GitHub : $ok file" "$N"
+printf " $C│$N %s%-58s%s $C│$N\n" "$Y" " Memakai salinan lokal  : $lokal file" "$N"
+[ "$gagal" -gt 0 ] && printf " $C│$N %s%-58s%s $C│$N\n" "$R" " Gagal                  : $gagal file" "$N"
+printf " $C├────────────────────────────────────────────────────────────┤$N\n"
+printf " $C│$N %s%-58s%s $C│$N\n" "$D" " Menu dipasang di /usr/local/sbin dan /opt/autoxray/menu" "$N"
+echo " $C╰────────────────────────────────────────────────────────────╯$N"
+echo
 sleep 1
-menu
+exec menu

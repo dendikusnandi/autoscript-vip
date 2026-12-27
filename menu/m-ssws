@@ -1,39 +1,28 @@
 #!/bin/bash
-grenbo="\e[92;1m"
-NC='\033[0m'
-clear
-echo -e "\033[1;93m┌──────────────────────────────────────────┐\033[0m"
-echo -e "\033[1;93m│$NC\033[42m          MENU MANAGER SS                 $NC"
-echo -e "\033[1;93m└──────────────────────────────────────────┘\033[0m"
-echo -e "\033[1;93m┌──────────────────────────────────────────┐\033[0m"
-echo -e "\033[1;93m│  ${grenbo}1.${NC} \033[0;36mCreate Shadowsock${NC}"
-echo -e "\033[1;93m│  ${grenbo}2.${NC} \033[0;36mTrial Shadowsock${NC}"
-echo -e "\033[1;93m│  ${grenbo}3.${NC} \033[0;36mDelete Account Ss${NC}"
-echo -e "\033[1;93m│  ${grenbo}4.${NC} \033[0;36mRenew shadow Account${NC}"
-echo -e "\033[1;93m│  ${grenbo}5.${NC} \033[0;36mCheck User Login Ss${NC}"
-echo -e "\033[1;93m│  ${grenbo}0.${NC} \033[0;36mComeBack Menu${NC}"
-echo -e "\033[1;93m└──────────────────────────────────────────┘\033[0m"
-echo -e ""
-read -p "Select From Options [ 1 - 5 ] : " menu || exit 0
-case $menu in
-1)
-    addss
-    ;;
-2)
-    trialss
-    ;;
-3)
-    delss
-    ;;
-4)
-    renewss
-    ;;
-5)
-    cekss
-    ;;
- 
-*)
-    menu
-    ;;
-esac
+# Menu Shadowsocks
+for _ui in /usr/local/sbin/ui /opt/autoxray/menu/ui "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")/ui"; do
+    [ -f "$_ui" ] && { . "$_ui"; break; }
+done
+type ui_header >/dev/null 2>&1 || { echo "Pustaka UI (ui) belum terpasang. Jalankan Update Menu."; exit 1; }
 
+clear
+ui_header "MENU SHADOWSOCKS" "Kelola akun Shadowsocks - Libev"
+ui_item 1 "Create Shadowsocks Account"
+ui_item 2 "Trial Shadowsocks Account"
+ui_item 3 "Delete Shadowsocks Account"
+ui_item 4 "Renew Shadowsocks Account"
+ui_item 5 "Cek User Login Shadowsocks"
+ui_item 0 "Kembali ke Menu Utama"
+ui_footer "Dendi Kusnandi · 083193730628"
+
+ui_prompt "Pilih menu [0-5]" opt
+case "$opt" in
+1) clear; addss ;;
+2) clear; trialss ;;
+3) clear; delss ;;
+4) clear; renewss ;;
+5) clear; cekss ;;
+0) clear; menu ;;
+x | X) exit 0 ;;
+*) clear; m-ssws ;;
+esac

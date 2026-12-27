@@ -1,4 +1,9 @@
 #!/bin/bash
+# Pustaka UI autoscript-vip
+for _ui in /usr/local/sbin/ui /opt/autoxray/menu/ui "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")/ui"; do
+    [ -f "$_ui" ] && { . "$_ui"; break; }
+done
+type ui_header >/dev/null 2>&1 || { echo "Pustaka UI (ui) belum terpasang. Jalankan Update Menu."; exit 1; }
 # // Exporting Language to UTF-8
 export LC_ALL='en_US.UTF-8'
 export LANG='en_US.UTF-8'
@@ -218,36 +223,27 @@ garis
 
 
 clear
-garis
-echo -e "${GREEN}| \E[44;1;39m      °NOOBZVPN'S SERVICE°        \E[0m|"
-garis
+ui_header "MENU NOOBZVPN" "Kelola akun NoobzVPN"
+ui_item 1 "Create Account NoobzVPN"
+ui_item 2 "Delete Account NoobzVPN"
+ui_item 3 "Renew Account NoobzVPN"
+ui_item 4 "Lock Account NoobzVPN"
+ui_item 5 "Unlock Account NoobzVPN"
+ui_item 6 "Show All User NoobzVPN"
+ui_item 7 "Remove All User NoobzVPN"
+ui_item 0 "Kembali ke Menu Utama"
+ui_footer "Dendi Kusnandi · 083193730628"
 
-
-echo -e "${LIGHT}"
-echo -e "01.MENU CREATE ACCOUNT NOOBZVPNS"
-echo -e "02.MENU DELETE ACCOUNT NOOBZVPNS"
-echo -e "03.MENU RENEW ACCOUNT NOOBZVPNS"
-echo -e "04.MENU LOCK ACCOUNT NOOBZVPNS"
-echo -e "05.MENU UNLOCK ACCOUNT NOOBZVPNS"
-echo -e "06.MENU SHOW ALL USER NOOBZVPNS"
-echo -e "07.MENU REMOVE ALL USER NOOBZVPNS"
-echo -e "00. BACK TO MAIN MENU"
-garis
-echo -e "${GREEN}| \E[44;1;39m            DENDI AUTOSCRIPT              \E[0m|"
-garis
-echo -e ""
-echo
-read -p " Select menu : " opt || exit 0
-echo -e ""
-case $opt in
-01 | 1) clear ; create ;;
-02 | 2) clear ; delete ;;
-03 | 3) clear ; renew ;;
-04 | 4) clear ; lock ;;
-05 | 5) clear ; unlock ;;
-06 | 6) clear ; show ;;
-07 | 7) clear ; remove ;;
-00 | 0) clear ; menu ;;
-*) clear ; menu ;;
+ui_prompt "Pilih menu [0-7]" opt
+case "$opt" in
+01 | 1) clear; create ;;
+02 | 2) clear; delete ;;
+03 | 3) clear; renew ;;
+04 | 4) clear; lock ;;
+05 | 5) clear; unlock ;;
+06 | 6) clear; show ;;
+07 | 7) clear; remove ;;
+00 | 0 | x | X) clear; menu ;;
+*) clear; m-noob ;;
 esac
 
