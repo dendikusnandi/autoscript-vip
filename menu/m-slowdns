@@ -29,11 +29,14 @@ state_kv() {
 
 show_menu() {
     clear
-    local domain ns1 pub port53
+    local domain ns1 pub iface port53="Tidak aktif"
     domain="$(cat /etc/xray/domain 2>/dev/null || echo "-")"
     ns1="$(cat /etc/xray/dns 2>/dev/null || echo "$NS_DEFAULT")"
     pub="$(cat "$SD_DIR/server.pub" 2>/dev/null)"
-    port53="$(iptables -t nat -C PREROUTING -i "$(ip -4 route ls | awk '/default/ {print $5; exit}')" -p udp --dport 53 -j REDIRECT --to-ports 5333 2>/dev/null && echo ya || echo ya)"
+    iface="$(ip -4 route ls default 2>/dev/null | awk '/default/ {print $5; exit}')"
+    if [ -n "$iface" ] && iptables -t nat -C PREROUTING -i "$iface" -p udp --dport 53 -j REDIRECT --to-ports 5333 2>/dev/null; then
+        port53="Aktif (iptables)"
+    fi
 
     ui_header "MENU SLOWDNS" "Tunnel DNS (DNSTT) ke SSH 127.0.0.1:22"
     ui_kv "IP VPS" "$(vps_ip)"
@@ -44,7 +47,11 @@ show_menu() {
     state_kv "Server (tech)" "server"
     state_kv "Server (my.id)" "slowdns-myid"
     state_kv "Router port 53" "slowdns-router"
-    ui_kv "Redirect port 53" "Aktif (iptables)" "$UI_G"
+    if [ "$port53" = "Aktif (iptables)" ]; then
+        ui_kv "Redirect port 53" "$port53" "$UI_G"
+    else
+        ui_kv "Redirect port 53" "$port53" "$UI_R"
+    fi
     ui_kv "Kunci publik" "${pub:+$(printf '%.28s...' "$pub")}"
     ui_sep
     ui_row "PANDUAN HTTP CUSTOM (mode SlowDNS)"

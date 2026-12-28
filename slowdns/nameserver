@@ -47,19 +47,35 @@ fi
 fetch_asset ssh-demux.py /usr/local/sbin/slowdns-ssh-demux.py
 chmod 755 /usr/local/sbin/slowdns-ssh-demux.py
 fetch_asset slowdns-ssh-demux.service /etc/systemd/system/slowdns-ssh-demux.service
+fetch_asset router.py /usr/local/sbin/slowdns-router.py
+chmod 755 /usr/local/sbin/slowdns-router.py
+fetch_asset slowdns-router.service /etc/systemd/system/slowdns-router.service
 fetch_asset server /etc/systemd/system/server.service
 sed -i "s/xxxx/${NS_DOMAIN}/g" /etc/systemd/system/server.service
+IFACE=$(ip -4 route ls default 2>/dev/null | awk '/default/ {print $5; exit}' || true)
+if [ -n "$IFACE" ]; then
+    iptables -t nat -C PREROUTING -i "$IFACE" -p udp --dport 53 -j REDIRECT --to-ports 5333 2>/dev/null ||
+        iptables -t nat -I PREROUTING 1 -i "$IFACE" -p udp --dport 53 -j REDIRECT --to-ports 5333
+    iptables -C INPUT -p udp --dport 53 -j ACCEPT 2>/dev/null || iptables -I INPUT -p udp --dport 53 -j ACCEPT
+    iptables -C INPUT -p udp --dport 5333 -j ACCEPT 2>/dev/null || iptables -I INPUT -p udp --dport 5333 -j ACCEPT
+    command -v netfilter-persistent >/dev/null 2>&1 && netfilter-persistent save >/dev/null 2>&1 || true
+    if [ -f /etc/rc.local ] && ! grep -q "to-ports 5333" /etc/rc.local; then
+        sed -i "/^exit 0/i iptables -t nat -C PREROUTING -i \"\$IFACE\" -p udp --dport 53 -j REDIRECT --to-ports 5333 2>/dev/null || iptables -t nat -I PREROUTING 1 -i \"\$IFACE\" -p udp --dport 53 -j REDIRECT --to-ports 5333" /etc/rc.local
+    fi
+fi
 systemctl daemon-reload
 systemctl enable --now slowdns-ssh-demux.service >/dev/null 2>&1 || true
+systemctl enable --now slowdns-router.service >/dev/null 2>&1 || true
 systemctl disable --now client.service >/dev/null 2>&1 || true
 systemctl enable server.service >/dev/null 2>&1 || true
 systemctl restart server.service
+systemctl restart slowdns-router.service >/dev/null 2>&1 || true
 
 PUBKEY=$(cat /etc/slowdns/server.pub)
 echo "SlowDNS NS   : $NS_DOMAIN"
 echo "Public Key   : $PUBKEY"
 echo "Target SSH   : 127.0.0.1:2210 (demux: SSH 22 / SSH SSL 443)"
-echo "MTU          : 512"
+echo "MTU          : 1232"
 echo ""
 echo "DNS record di panel DNS (Cloudflare, DNS Only / proxy off):"
 echo "  A   ${DOMAIN_PATH} -> IP VPS"

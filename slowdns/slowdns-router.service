@@ -1,0 +1,13 @@
+[Unit]
+Description=SlowDNS DNS-53 UDP router to dnstt-server instances
+After=network.target server.service slowdns-myid.service
+Wants=server.service slowdns-myid.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/local/sbin/slowdns-router.py
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target

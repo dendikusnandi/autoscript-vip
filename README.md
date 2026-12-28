@@ -103,7 +103,7 @@ apt update -y && apt install -y wget curl ca-certificates && wget -q https://raw
 - 🌍 **OpenVPN** — TCP, UDP, & WebSocket (`.ovpn` siap unduh di port 81)
 - 🟣 **NoobzVPNs** — TCP & SSL
 - 📡 **UDP Custom & BadVPN** — Support gaming & call
-- 🐢 **SlowDNS (dnstt)** — Tunnel via DNS (`MTU 512`, server kompatibel payload klien, key tidak berubah saat reinstall)
+- 🐢 **SlowDNS (dnstt)** — Tunnel via DNS (`MTU 1232`, dukung EDNS semua tier + query 0x20 untuk HTTP Custom, key tidak berubah saat reinstall)
 - 💨 **Speedtest VPS** by Ookla & **Gotop** monitoring resource
 - 📊 **Vnstat** — Monitoring bandwidth
 - 🚦 **Limit IP, Quota, & Speed** — Kontrol pemakaian user
@@ -123,7 +123,9 @@ apt update -y && apt install -y wget curl ca-certificates && wget -q https://raw
   - `A` `<domain>` → IP VPS
   - `NS` `dns.<domain>` → `<domain>`
 - Cek log server: `journalctl -u server -n 50 --no-pager`
-- Server dnstt sudah dipatch agar menerima payload handshake dari klien SlowDNS (lihat `slowdns/dnstt-allow-client-payload.patch`).
+- `slowdns/router.py` menerima query UDP 53, memisahkan domain tunnel (tech → 5300, my.id → 5301), menjawab NS/SOA apex, dan menyesuaikan EDNS klien dengan syarat dnstt-server MTU 1232 (minimal 1232, lalu OPT respons dikembalikan sesuai tier klien agar kalibrasi HTTP Custom lolos).
+- `slowdns/ssh-demux.py` (port 2210) memisahkan koneksi tunnel: byte `0x16` (TLS) ke HAProxy 443 (Dropbear 109), lainnya ke OpenSSH 22.
+- HTTP Custom (SlowDNS): DNS Type **TXT**, DNS Server `8.8.8.8` / `1.1.1.1` / IP VPS, SSH Host `127.0.0.1`, Port `22` atau `443` dengan SSL/TLS on.
 
 ## 🧭 PANEL DERISTAKU MANAGER
 

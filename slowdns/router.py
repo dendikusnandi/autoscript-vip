@@ -90,21 +90,78 @@ def synthesize_apex(data: bytes, labels, qtype: int, qend: int):
     return header + question + answer + opt
 
 
-def strip_edns(data: bytes, qend: int, has_opt: bool):
-    """Buang record OPT dari query (dnstt-server tidak menjawab query ber-EDNS)."""
-    if not has_opt or qend <= 12:
-        return data
-    arcount = int.from_bytes(data[10:12], "big")
-    header = data[:10] + struct.pack(">H", max(0, arcount - 1))
-    return header + data[12:qend]
+SERVER_EDNS_MIN = 1232
 
 
-def append_edns(resp: bytes) -> bytes:
-    """Tambahkan OPT kosong ke respons bila belum ada."""
-    if len(resp) < 12 or int.from_bytes(resp[10:12], "big") > 0:
+def find_opt(data: bytes, start_at: int):
+    """Cari record OPT (EDNS0) mulai dari offset start_at -> (awal, akhir, size) atau None."""
+    rest = data[start_at:]
+    idx = rest.find(b"\x00\x00\x29")
+    if idx == -1:
+        return None
+    start = start_at + idx
+    opt = data[start:]
+    if len(opt) < 11:
+        return None
+    rdlen = int.from_bytes(opt[9:11], "big")
+    if len(opt) < 11 + rdlen:
+        return None
+    size = int.from_bytes(opt[3:5], "big")
+    return start, start + 11 + rdlen, size
+
+
+def prepare_query(data: bytes, qend: int):
+    """Pastikan query membawa EDNS >= 1232 (syarat dnstt-server MTU 1232).
+
+    Mengembalikan (query_untuk_server, ukuran_edns_klien, edns_klien_ada).
+    """
+    if qend <= 12:
+        return data, 0, False
+    opt = find_opt(data, qend)
+    if opt is None:
+        arcount = int.from_bytes(data[10:12], "big")
+        header = data[:10] + struct.pack(">H", arcount + 1)
+        bare = b"\x00\x00\x29" + struct.pack(">HIH", SERVER_EDNS_MIN, 0, 0)
+        return header + data[12:] + bare, 0, False
+    start, _end, size = opt
+    if size < SERVER_EDNS_MIN:
+        patched = data[:start + 3] + struct.pack(">H", SERVER_EDNS_MIN) + data[start + 5:]
+        return patched, size, True
+    return data, size, True
+
+
+def find_opt_resp(resp: bytes):
+    """Cari record OPT di akhir respons (OPT selalu record terakhir, tanpa data)."""
+    idx = resp.rfind(b"\x00\x00\x29")
+    while idx != -1:
+        start = idx
+        opt = resp[start:]
+        if len(opt) >= 11 and len(opt) == 11 + int.from_bytes(opt[9:11], "big"):
+            return start, len(resp), int.from_bytes(opt[3:5], "big")
+        idx = resp.rfind(b"\x00\x00\x29", 0, idx)
+    return None
+
+
+def finish_response(resp: bytes, client_size: int, client_has_opt: bool) -> bytes:
+    """Samakan OPT pada respons dengan permintaan klien."""
+    if len(resp) < 12:
         return resp
-    header = resp[:10] + struct.pack(">H", 1)
-    return header + resp[12:] + b"\x00\x00\x29\x04\xd0\x00\x00\x00\x00\x00\x00"
+    opt = find_opt_resp(resp)
+    if client_has_opt:
+        size = client_size if 512 <= client_size <= 4096 else SERVER_EDNS_MIN
+        if opt is not None:
+            start = opt[0]
+            return resp[:start + 3] + struct.pack(">H", size) + resp[start + 5:]
+        arcount = int.from_bytes(resp[10:12], "big")
+        header = resp[:10] + struct.pack(">H", arcount + 1)
+        bare = b"\x00\x00\x29" + struct.pack(">HIH", size, 0, 0)
+        return header + resp[12:] + bare
+    if opt is not None:
+        start, end, _size = opt
+        arcount = int.from_bytes(resp[10:12], "big")
+        header = resp[:10] + struct.pack(">H", max(0, arcount - 1))
+        return header + resp[12:start] + resp[end:]
+    return resp
 
 
 class Router(asyncio.DatagramProtocol):
@@ -125,16 +182,14 @@ class Router(asyncio.DatagramProtocol):
             self.transport.sendto(reply, addr)
             print(f"dns SYNTH in={addr[0]}:{addr[1]} qtype={qt} qname={qname} len={len(reply)}", flush=True)
             return
-        has_opt = bool(extract_opt(data, qend)) if qend else False
-        clean = strip_edns(data, qend, has_opt)
+        clean, client_size, client_has_opt = prepare_query(data, qend)
         up = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         up.setblocking(False)
         try:
             up.connect(target)
             await loop.sock_sendall(up, clean)
             resp = await asyncio.wait_for(loop.sock_recv(up, 65535), TIMEOUT)
-            if has_opt:
-                resp = append_edns(resp)
+            resp = finish_response(resp, client_size, client_has_opt)
             self.transport.sendto(resp, addr)
             rcode = resp[3] & 0x0F if len(resp) >= 4 else -1
             print(f"dns in={addr[0]}:{addr[1]} out=127.0.0.1:{target[1]} qtype={qt} rcode={rcode} len={len(resp)} qname={qname}", flush=True)
