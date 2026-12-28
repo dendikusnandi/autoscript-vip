@@ -20,9 +20,9 @@ env_val() {
 
 panel_config_path() {
     if [ -f "$APP_DIR/deploy/panel-config.sh" ]; then
-        echo "$APP_DIR/deploy/panel-config.sh"
+        printf '%s\n' "$APP_DIR/deploy/panel-config.sh"
     elif [ -f "$SRC_DIR/deploy/panel-config.sh" ]; then
-        echo "$SRC_DIR/deploy/panel-config.sh"
+        printf '%s\n' "$SRC_DIR/deploy/panel-config.sh"
     fi
 }
 

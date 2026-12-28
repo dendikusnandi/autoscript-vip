@@ -162,6 +162,7 @@ rsync -a --delete \
   --exclude node_modules --exclude dist --exclude .git \
   --exclude '.derista-*' --exclude '.deristaku-*' \
   "$SRC_DIR/" "$APP_DIR/"
+chmod 755 "$APP_DIR"
 
 echo "[4/8] Install dependensi & build..."
 cd "$APP_DIR"

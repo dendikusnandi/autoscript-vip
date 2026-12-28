@@ -432,7 +432,7 @@ _ui_legacy_echo() {
         fi
         _out+=("$_a")
     done
-    [ "$nl" = "1" ] && [ -n "$UI_EOL" ] && _out+=("$UI_EOL")
+    [ "$nl" = "1" ] && [ -n "$UI_EOL" ] && [ -t 1 ] && _out+=("$UI_EOL")
     if [ "$nl" = "1" ]; then
         if [ -n "$opt" ]; then builtin echo -e ${_out[@]+"${_out[@]}"}; else builtin echo ${_out[@]+"${_out[@]}"}; fi
     else
