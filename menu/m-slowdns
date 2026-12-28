@@ -52,6 +52,7 @@ show_menu() {
     ui_kv "SSH Port" "22"
     ui_kv "SlowDNS NS" "$ns1"
     ui_kv "DNS Server" "$(vps_ip) (atau 8.8.8.8 / 1.1.1.1)"
+    ui_kv "DNS Type" "TXT (SlowDNS hanya dukung TXT)"
     ui_kv "Public Key" "${pub:+$(printf '%.28s...' "$pub")}"
     ui_sep
     ui_item 1 "Restart semua layanan SlowDNS"
