@@ -49,7 +49,7 @@ show_menu() {
     ui_sep
     ui_row "PANDUAN HTTP CUSTOM (mode SlowDNS)"
     ui_kv "SSH Host" "127.0.0.1"
-    ui_kv "SSH Port" "22"
+    ui_kv "SSH Port" "22 atau 443 (SSL/TLS on)"
     ui_kv "SlowDNS NS" "$ns1"
     ui_kv "DNS Server" "$(vps_ip) (atau 8.8.8.8 / 1.1.1.1)"
     ui_kv "DNS Type" "TXT (SlowDNS hanya dukung TXT)"

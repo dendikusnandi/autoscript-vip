@@ -1,0 +1,12 @@
+[Unit]
+Description=SlowDNS SSH target demuxer (plain SSH 22 / SSH SSL via HAProxy 2443)
+After=network.target haproxy.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/local/sbin/slowdns-ssh-demux.py
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target

@@ -44,9 +44,13 @@ else
     install -m 644 server.pub /etc/slowdns/server.pub
 fi
 
+fetch_asset ssh-demux.py /usr/local/sbin/slowdns-ssh-demux.py
+chmod 755 /usr/local/sbin/slowdns-ssh-demux.py
+fetch_asset slowdns-ssh-demux.service /etc/systemd/system/slowdns-ssh-demux.service
 fetch_asset server /etc/systemd/system/server.service
 sed -i "s/xxxx/${NS_DOMAIN}/g" /etc/systemd/system/server.service
 systemctl daemon-reload
+systemctl enable --now slowdns-ssh-demux.service >/dev/null 2>&1 || true
 systemctl disable --now client.service >/dev/null 2>&1 || true
 systemctl enable server.service >/dev/null 2>&1 || true
 systemctl restart server.service
@@ -54,7 +58,7 @@ systemctl restart server.service
 PUBKEY=$(cat /etc/slowdns/server.pub)
 echo "SlowDNS NS   : $NS_DOMAIN"
 echo "Public Key   : $PUBKEY"
-echo "Target SSH   : 127.0.0.1:22 (OpenSSH)"
+echo "Target SSH   : 127.0.0.1:2210 (demux: SSH 22 / SSH SSL 443)"
 echo "MTU          : 512"
 echo ""
 echo "DNS record di panel DNS (Cloudflare, DNS Only / proxy off):"
