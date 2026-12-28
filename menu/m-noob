@@ -4,6 +4,8 @@ for _ui in /usr/local/sbin/ui /opt/autoxray/menu/ui "$(dirname "$(readlink -f "$
     [ -f "$_ui" ] && { . "$_ui"; break; }
 done
 type ui_header >/dev/null 2>&1 || { echo "Pustaka UI (ui) belum terpasang. Jalankan Update Menu."; exit 1; }
+
+clear
 # // Exporting Language to UTF-8 (fallback C.UTF-8 bila locale en_US tidak tersedia)
 if locale -a 2>/dev/null | grep -qi '^en_US'; then
     export LC_ALL='en_US.UTF-8'

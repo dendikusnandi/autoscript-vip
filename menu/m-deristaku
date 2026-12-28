@@ -7,6 +7,8 @@ for _ui in /usr/local/sbin/ui /opt/autoxray/menu/ui "$(dirname "$(readlink -f "$
     [ -f "$_ui" ] && { . "$_ui"; break; }
 done
 type ui_header >/dev/null 2>&1 || { echo "Pustaka UI (ui) belum terpasang. Jalankan Update Menu."; exit 1; }
+
+clear
 ui_legacy_init 2>/dev/null || true
 
 ENV_FILE="${DERISTAKU_ENV_FILE:-/etc/deristaku/deristaku.env}"

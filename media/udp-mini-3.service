@@ -1,6 +1,6 @@
 [Unit]
 Description=UDP 7300
-Documentation=https://github.com/asu
+Documentation=https://github.com/dendikusnandi/autoscript-vip
 After=syslog.target network-online.target
 
 [Service]

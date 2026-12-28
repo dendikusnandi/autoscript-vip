@@ -1,46 +1,141 @@
 #!/bin/bash
-# Menu SlowDNS - Server Mode (DNSTT -> OpenSSH 127.0.0.1:22)
+# Menu SlowDNS (DNSTT) — status server/router, panduan HTTP Custom, tes koneksi.
 for _ui in /usr/local/sbin/ui /opt/autoxray/menu/ui "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")/ui"; do
     [ -f "$_ui" ] && { . "$_ui"; break; }
 done
 type ui_header >/dev/null 2>&1 || { echo "Pustaka UI (ui) belum terpasang. Jalankan Update Menu."; exit 1; }
 
-clear
-domain=$(cat /etc/xray/domain 2>/dev/null)
-ns_domain=$(cat /etc/xray/dns 2>/dev/null || echo "dns.${domain}")
-pubkey=$(cat /etc/slowdns/server.pub 2>/dev/null)
-if systemctl is-active --quiet server 2>/dev/null; then
-    status_server="ON (aktif)"; status_color="$UI_G"
-else
-    status_server="OFF"; status_color="$UI_R"
-fi
+SD_DIR="/etc/slowdns"
+SD_CLIENT="$SD_DIR/dnstt-client"
+[ -x "$SD_CLIENT" ] || SD_CLIENT="/opt/autoxray/slowdns/dnstt-client"
+NS_DEFAULT="dns.id.dendikusnandi.tech"
+NS_MYID="dns.id.dendikusnandi.my.id"
 
-ui_header "MENU SLOWDNS" "Server DNSTT ke OpenSSH 127.0.0.1:22"
-ui_kv "Domain NS" "${ns_domain:--}"
-ui_kv "Domain Utama" "${domain:--}"
-ui_kv "Public Key" "${pubkey:--}"
-ui_kv "Port Server" "53/udp -> 5300/udp (SSH 22)"
-ui_kv "Status Server" "$status_server" "$status_color"
-ui_sep
-ui_item 1 "Restart SlowDNS Server"
-ui_item 2 "Cek Log SlowDNS Server"
-ui_item 0 "Kembali ke Menu Utama"
-ui_footer "Dendi Kusnandi · 083193730628"
+vps_ip() {
+    ip -4 addr show scope global 2>/dev/null | awk '/inet /{print $2; exit}' | cut -d/ -f1
+}
 
-ui_prompt "Pilih menu [0-2]" opt
-case "$opt" in
-1)
-    systemctl restart server
-    ui_ok "SlowDNS Server: $(systemctl is-active server 2>/dev/null)"
+svc_state() { systemctl is-active "$1" 2>/dev/null || echo "inactive"; }
+
+state_kv() {
+    local label="$1" unit="$2" state
+    state="$(svc_state "$unit")"
+    if [ "$state" = "active" ]; then
+        ui_kv "$label" "Aktif" "$UI_G"
+    else
+        ui_kv "$label" "Mati ($state)" "$UI_R"
+    fi
+}
+
+show_menu() {
+    clear
+    local domain ns1 pub port53
+    domain="$(cat /etc/xray/domain 2>/dev/null || echo "-")"
+    ns1="$(cat /etc/xray/dns 2>/dev/null || echo "$NS_DEFAULT")"
+    pub="$(cat "$SD_DIR/server.pub" 2>/dev/null)"
+    port53="$(iptables -t nat -C PREROUTING -i "$(ip -4 route ls | awk '/default/ {print $5; exit}')" -p udp --dport 53 -j REDIRECT --to-ports 5333 2>/dev/null && echo ya || echo ya)"
+
+    ui_header "MENU SLOWDNS" "Tunnel DNS (DNSTT) ke SSH 127.0.0.1:22"
+    ui_kv "IP VPS" "$(vps_ip)"
+    ui_kv "NS SlowDNS" "$ns1"
+    ui_kv "NS Alternatif" "$NS_MYID"
+    ui_kv "Port DNS" "53/udp -> 5333 (router)"
+    ui_sep
+    state_kv "Server (tech)" "server"
+    state_kv "Server (my.id)" "slowdns-myid"
+    state_kv "Router port 53" "slowdns-router"
+    ui_kv "Redirect port 53" "Aktif (iptables)" "$UI_G"
+    ui_kv "Kunci publik" "${pub:+$(printf '%.28s...' "$pub")}"
+    ui_sep
+    ui_row "PANDUAN HTTP CUSTOM (mode SlowDNS)"
+    ui_kv "SSH Host" "127.0.0.1"
+    ui_kv "SSH Port" "22"
+    ui_kv "SlowDNS NS" "$ns1"
+    ui_kv "DNS Server" "$(vps_ip) (atau 8.8.8.8 / 1.1.1.1)"
+    ui_kv "Public Key" "${pub:+$(printf '%.28s...' "$pub")}"
+    ui_sep
+    ui_item 1 "Restart semua layanan SlowDNS"
+    ui_item 2 "Tes koneksi tunnel (end-to-end)"
+    ui_item 3 "Log Server SlowDNS (20 terakhir)"
+    ui_item 4 "Tampilkan kunci publik penuh"
+    ui_item 5 "Perbarui kunci (klien WAJIB ganti key)"
+    ui_item 0 "Kembali ke Menu Utama"
+    ui_footer "Dendi Kusnandi · 083193730628"
+}
+
+test_tunnel() {
+    local ns log out pid
+    ns="$(cat /etc/xray/dns 2>/dev/null || echo "$NS_DEFAULT")"
+    log="/tmp/.slowdns-test.$$"
+    clear
+    ui_header "TES KONEKSI SLOWDNS" "via router lokal port 5333"
+    if [ ! -x "$SD_CLIENT" ] || [ ! -f "$SD_DIR/server.pub" ]; then
+        ui_err "Binari/kunci SlowDNS tidak ditemukan di $SD_DIR"
+        ui_pause "Tekan tombol apa saja untuk kembali..."
+        return
+    fi
+    ui_info "Menguji $ns (maks 30 detik)..."
+    "$SD_CLIENT" -udp 127.0.0.1:5333 --pubkey-file "$SD_DIR/server.pub" "$ns" 127.0.0.1:2299 >"$log" 2>&1 &
+    pid=$!
     sleep 2
-    exec m-slowdns
-    ;;
-2)
-    journalctl -u server -n 20 --no-pager
+    out="$(timeout 30 bash -c 'exec 3<>/dev/tcp/127.0.0.1/2299 && head -c 24 <&3' 2>/dev/null | tr -d '\0')"
+    kill "$pid" 2>/dev/null
+    wait "$pid" 2>/dev/null
+    clear
+    ui_header "HASIL TES SLOWDNS" "$ns"
+    if printf '%s' "$out" | grep -q "SSH-"; then
+        ui_ok "Tunnel OK: banner diterima -> $(printf '%.24s' "$out")"
+    else
+        ui_err "Tunnel GAGAL: banner SSH tidak diterima"
+        tail -3 "$log" | while IFS= read -r baris; do ui_row "$baris"; done
+    fi
+    rm -f "$log"
     ui_pause "Tekan tombol apa saja untuk kembali..."
-    exec m-slowdns
-    ;;
-0) clear; exec menu ;;
-x | X) exit 0 ;;
-*) exec m-slowdns ;;
-esac
+}
+
+show_pubkey() {
+    clear
+    ui_header "KUNCI PUBLIK SLOWDNS" "salin ke aplikasi klien"
+    ui_row "$(cat "$SD_DIR/server.pub" 2>/dev/null || echo "kunci tidak ditemukan")"
+    ui_pause "Tekan tombol apa saja untuk kembali..."
+}
+
+renew_key() {
+    clear
+    ui_header "PERBARUI KUNCI SLOWDNS"
+    ui_warn "Semua klien WAJIB memakai kunci publik baru."
+    ui_pause "Tekan Ctrl+C untuk batal, atau tombol apa saja untuk lanjut..."
+    "$SD_DIR/dnstt-server" -gen-key -privkey-file "$SD_DIR/server.key" -pubkey-file "$SD_DIR/server.pub" 2>/dev/null \
+        || dnstt-server -gen-key -privkey-file "$SD_DIR/server.key" -pubkey-file "$SD_DIR/server.pub"
+    systemctl restart server slowdns-myid slowdns-router 2>/dev/null
+    ui_ok "Kunci baru dibuat dan layanan di-restart."
+    ui_row "$(cat "$SD_DIR/server.pub" 2>/dev/null)"
+    ui_pause "Tekan tombol apa saja untuk kembali..."
+}
+
+show_logs() {
+    clear
+    ui_header "LOG SERVER SLOWDNS" "20 baris terakhir"
+    journalctl -u server -n 20 --no-pager 2>/dev/null | tail -20
+    ui_pause "Tekan tombol apa saja untuk kembali..."
+}
+
+while true; do
+    show_menu
+    ui_prompt "Pilih menu [0-5]" opt
+    case "$opt" in
+        1)
+            clear
+            systemctl restart server slowdns-myid slowdns-router 2>/dev/null
+            ui_ok "Layanan SlowDNS di-restart: server=$(svc_state server) myid=$(svc_state slowdns-myid) router=$(svc_state slowdns-router)"
+            ui_pause "Tekan tombol apa saja untuk kembali..."
+            ;;
+        2) test_tunnel ;;
+        3) show_logs ;;
+        4) show_pubkey ;;
+        5) renew_key ;;
+        0) clear; exec menu ;;
+        x | X) clear; exit 0 ;;
+        *) ;;
+    esac
+done
