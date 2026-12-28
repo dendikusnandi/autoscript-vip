@@ -90,6 +90,23 @@ def synthesize_apex(data: bytes, labels, qtype: int, qend: int):
     return header + question + answer + opt
 
 
+def strip_edns(data: bytes, qend: int, has_opt: bool):
+    """Buang record OPT dari query (dnstt-server tidak menjawab query ber-EDNS)."""
+    if not has_opt or qend <= 12:
+        return data
+    arcount = int.from_bytes(data[10:12], "big")
+    header = data[:10] + struct.pack(">H", max(0, arcount - 1))
+    return header + data[12:qend]
+
+
+def append_edns(resp: bytes) -> bytes:
+    """Tambahkan OPT kosong ke respons bila belum ada."""
+    if len(resp) < 12 or int.from_bytes(resp[10:12], "big") > 0:
+        return resp
+    header = resp[:10] + struct.pack(">H", 1)
+    return header + resp[12:] + b"\x00\x00\x29\x04\xd0\x00\x00\x00\x00\x00\x00"
+
+
 class Router(asyncio.DatagramProtocol):
     def connection_made(self, transport):
         self.transport = transport
@@ -108,12 +125,16 @@ class Router(asyncio.DatagramProtocol):
             self.transport.sendto(reply, addr)
             print(f"dns SYNTH in={addr[0]}:{addr[1]} qtype={qt} qname={qname} len={len(reply)}", flush=True)
             return
+        has_opt = bool(extract_opt(data, qend)) if qend else False
+        clean = strip_edns(data, qend, has_opt)
         up = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         up.setblocking(False)
         try:
             up.connect(target)
-            await loop.sock_sendall(up, data)
+            await loop.sock_sendall(up, clean)
             resp = await asyncio.wait_for(loop.sock_recv(up, 65535), TIMEOUT)
+            if has_opt:
+                resp = append_edns(resp)
             self.transport.sendto(resp, addr)
             rcode = resp[3] & 0x0F if len(resp) >= 4 else -1
             print(f"dns in={addr[0]}:{addr[1]} out=127.0.0.1:{target[1]} qtype={qt} rcode={rcode} len={len(resp)} qname={qname}", flush=True)
