@@ -1,0 +1,547 @@
+#!/bin/bash
+# Pustaka deteksi user online autoscript-vip.
+# Sumber data:
+#   - OpenSSH    : koneksi ESTAB ke port sshd + log "Accepted" (journalctl/auth.log)
+#   - Dropbear   : koneksi ESTAB milik proses anak dropbear + log auth per PID
+#   - OpenVPN    : file status CLIENT_LIST
+#   - Xray       : /var/log/xray/access.log dalam jendela ONLINE_XRAY_WINDOW detik
+#
+# Pemakaian:
+#   . /usr/local/sbin/online-lib
+#   online_refresh
+#   online_count [openssh|dropbear|openvpn|xray|xray-vmess|xray-vless|xray-trojan|xray-shadowsocks]
+
+ONLINE_XRAY_WINDOW="${ONLINE_XRAY_WINDOW:-300}"
+XRAY_CFG="${XRAY_CFG:-/etc/xray/config.json}"
+XRAY_ACCESS="${XRAY_ACCESS:-/var/log/xray/access.log}"
+
+OL_LOADED=0
+OL_AUTH_LOADED=0
+OL_SSH_AUTH_LOADED=0
+OL_NOW=0
+OL_TZ_SEC=0
+OL_SESSION_LIST=()
+declare -A OL_DB_AUTH=()
+declare -A OL_DB_FROM=()
+declare -A OL_SSH_AUTH=()
+declare -A OL_XRAY_ONLINE=()
+declare -A OL_XRAY_LAST=()
+
+_ol_now() {
+    date +%s
+}
+
+online_fmt_duration() {
+    local s="${1:-0}"
+    case "$s" in '' | *[!0-9]*) s=0 ;; esac
+    local d=$((s / 86400))
+    local h=$(((s % 86400) / 3600))
+    local m=$(((s % 3600) / 60))
+    if [ "$d" -gt 0 ]; then
+        printf '%dd %dj %dm' "$d" "$h" "$m"
+    elif [ "$h" -gt 0 ]; then
+        printf '%dj %dm' "$h" "$m"
+    elif [ "$m" -gt 0 ]; then
+        printf '%dm' "$m"
+    else
+        printf '%ds' "$s"
+    fi
+}
+
+online_fmt_bytes() {
+    local b="${1:-0}"
+    case "$b" in '' | *[!0-9]*) b=0 ;; esac
+    awk -v b="$b" 'BEGIN{
+        split("B KB MB GB TB PB", u, " ");
+        i = 1;
+        while (b >= 1024 && i < 6) { b /= 1024; i++ }
+        if (i == 1) printf "%d %s", b, u[i];
+        else printf "%.2f %s", b, u[i];
+    }'
+}
+
+_ol_split_hp() {
+    local hp="$1"
+    hp="${hp#[}"
+    case "$hp" in
+        *\]:*)
+            _OL_ADDR="${hp%\]:*}"
+            _OL_PORT="${hp##*\]:}"
+            ;;
+        *:*)
+            _OL_ADDR="${hp%:*}"
+            _OL_PORT="${hp##*:}"
+            ;;
+        *)
+            _OL_ADDR="$hp"
+            _OL_PORT=""
+            ;;
+    esac
+    _OL_ADDR="${_OL_ADDR#[}"
+    _OL_ADDR="${_OL_ADDR%]}"
+    _OL_ADDR="${_OL_ADDR#::ffff:}"
+}
+
+_ol_in_list() {
+    local needle="$1" item
+    shift
+    for item in "$@"; do
+        [ "$item" = "$needle" ] && return 0
+    done
+    return 1
+}
+
+_ol_load_auth() {
+    [ "$OL_AUTH_LOADED" = "1" ] && return 0
+    OL_AUTH_LOADED=1
+    local line pid user ip f
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        [[ "$line" == *"auth succeeded for"* ]] || continue
+        pid=""
+        if [[ "$line" =~ ^\[([0-9]+)\] ]]; then
+            pid="${BASH_REMATCH[1]}"
+        elif [[ "$line" =~ dropbear\[([0-9]+)\] ]]; then
+            pid="${BASH_REMATCH[1]}"
+        fi
+        [ -n "$pid" ] || continue
+        user=""
+        ip=""
+        if [[ "$line" =~ auth\ succeeded\ for\ \'([^\']+)\' ]]; then
+            user="${BASH_REMATCH[1]}"
+        fi
+        if [[ "$line" =~ from\ ([^[:space:]]+):[0-9]+ ]]; then
+            ip="${BASH_REMATCH[1]}"
+        fi
+        [ -n "$user" ] || continue
+        OL_DB_AUTH["$pid"]="$user"
+        OL_DB_FROM["$pid"]="${ip:-}"
+    done < <(
+        {
+            for f in /var/log/auth.log /var/log/secure; do
+                [ -r "$f" ] && grep -E "dropbear\[[0-9]+\].*auth succeeded for" "$f" 2>/dev/null | tail -n 800
+            done
+            if command -v journalctl >/dev/null 2>&1; then
+                journalctl _COMM=dropbear -g "auth succeeded" --since "-7 days" --no-pager -o cat 2>/dev/null
+            fi
+        } 2>/dev/null
+    )
+}
+
+_ol_load_ssh_auth() {
+    [ "$OL_SSH_AUTH_LOADED" = "1" ] && return 0
+    OL_SSH_AUTH_LOADED=1
+    local line user ip f
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        [[ "$line" == *Accepted* ]] || continue
+        if [[ "$line" =~ Accepted[[:space:]][^[:space:]]+[[:space:]]for[[:space:]]([^[:space:]]+)[[:space:]]from[[:space:]]([^[:space:]]+)[[:space:]]port[[:space:]]([0-9]+) ]]; then
+            user="${BASH_REMATCH[1]}"
+            ip="${BASH_REMATCH[2]}"
+            OL_SSH_AUTH["${ip}:${BASH_REMATCH[3]}"]="$user"
+        fi
+    done < <(
+        {
+            for f in /var/log/auth.log /var/log/secure; do
+                [ -r "$f" ] && grep -E "sshd\[[0-9]+\]: Accepted" "$f" 2>/dev/null | tail -n 800
+            done
+            if command -v journalctl >/dev/null 2>&1; then
+                journalctl _COMM=sshd -g "Accepted" --since "-7 days" --no-pager -o cat 2>/dev/null
+            fi
+        } 2>/dev/null
+    )
+}
+
+_ol_load_xray() {
+    local user proto tag ep ts ips line kind a b c d
+    declare -A user_proto=()
+    if [ -r "$XRAY_CFG" ]; then
+        while read -r proto user _; do
+            [ -n "$user" ] && user_proto["$user"]="$proto"
+        done < <(awk '
+            /^### /{print "vmess", $2; next}
+            /^#!# /{print "shadowsocks", $2; next}
+            /^#& /{print "vless", $2; next}
+            /^#! /{print "trojan", $2; next}
+        ' "$XRAY_CFG" 2>/dev/null)
+    fi
+    [ -r "$XRAY_ACCESS" ] || return 0
+    [ -s "$XRAY_ACCESS" ] || return 0
+    local tz_val tz_sign tz_h tz_m
+    tz_val="$(date +%z 2>/dev/null || echo +0000)"
+    tz_sign="${tz_val:0:1}"
+    tz_h="${tz_val:1:2}"
+    tz_m="${tz_val:3:2}"
+    OL_TZ_SEC=$((10#${tz_h:-0} * 3600 + 10#${tz_m:-0} * 60))
+    [ "$tz_sign" = "-" ] && OL_TZ_SEC=$((-OL_TZ_SEC))
+    while IFS='|' read -r kind a b c d; do
+        case "$kind" in
+            ON)
+                user="$a"
+                ips="$b"
+                ts="$c"
+                ep="$d"
+                proto="${user_proto[$user]:-xray}"
+                case "$proto" in
+                    vless*) proto="vless" ;;
+                    vmess*) proto="vmess" ;;
+                    trojan*) proto="trojan" ;;
+                    shadowsocks* | ss*) proto="shadowsocks" ;;
+                esac
+                OL_XRAY_ONLINE["$user"]="${ips}|${ts}|${ep}|${proto}"
+                OL_SESSION_LIST+=("xray:$proto|$user|${ips//,/, }|-|-|$((OL_NOW - ep))|-")
+                ;;
+            LAST)
+                user="$a"
+                ts="$b"
+                ips="$c"
+                ep="$d"
+                OL_XRAY_LAST["$user"]="${ts}|${ips}|${ep}"
+                ;;
+        esac
+    done < <(
+        tail -n 4000 "$XRAY_ACCESS" 2>/dev/null | awk -v now="$OL_NOW" -v win="$ONLINE_XRAY_WINDOW" -v tzoff="$OL_TZ_SEC" '
+            function ep(y, mo, d, h, mi, s,    yy, era, yoe, doy, doe, days) {
+                yy = y - (mo <= 2 ? 1 : 0);
+                era = int((yy >= 0 ? yy : yy - 399) / 400);
+                yoe = yy - era * 400;
+                doy = int((153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5) + d - 1;
+                doe = yoe * 365 + int(yoe / 4) - int(yoe / 100) + doy;
+                days = era * 146097 + doe - 719468;
+                return days * 86400 + h * 3600 + mi * 60 + s;
+            }
+            {
+                u = ""; ip = ""; tag = ""
+                for (i = 1; i <= NF; i++) {
+                    if ($i == "email:") u = $(i + 1)
+                    else if ($i == "from") ip = $(i + 1)
+                    else if ($i ~ /^\[[^]]*\]$/) { tag = $i; gsub(/[][ ]/, "", tag); sub(/>>.*/, "", tag) }
+                }
+                if (u == "") next
+                sub(/:[0-9]+$/, "", ip)
+                if ($1 !~ /^[0-9][0-9][0-9][0-9]\/[0-9][0-9]\/[0-9][0-9]$/) next
+                t = ep(substr($1, 1, 4) + 0, substr($1, 6, 2) + 0, substr($1, 9, 2) + 0, substr($2, 1, 2) + 0, substr($2, 4, 2) + 0, substr($2, 7, 2) + 0) - tzoff
+                if (t <= 0) next
+                if (t >= now - win) {
+                    if (!(u in last) || t > last[u]) { last[u] = t; lastts[u] = $1 " " $2 }
+                    if (tag != "") utag[u] = tag
+                    if (ip != "") {
+                        if (u in ips) {
+                            if (index("," ips[u] ",", "," ip ",") == 0) ips[u] = ips[u] "," ip
+                        } else {
+                            ips[u] = ip
+                        }
+                    }
+                }
+                if (!(u in alllast) || t > alllast[u]) { alllast[u] = t; allts[u] = $1 " " $2; allip[u] = ip }
+            }
+            END {
+                for (u in last) {
+                    t = utag[u];
+                    if (t == "") t = "xray";
+                    print "ON|" u "|" ips[u] "|" lastts[u] "|" last[u] "|" t;
+                }
+                for (u in alllast) print "LAST|" u "|" allts[u] "|" allip[u] "|" alllast[u];
+            }
+        '
+    )
+}
+
+online_refresh() {
+    [ "$OL_LOADED" = "1" ] && return 0
+    OL_LOADED=1
+    OL_NOW="$(_ol_now)"
+    OL_SESSION_LIST=()
+    OL_XRAY_ONLINE=()
+    OL_XRAY_LAST=()
+
+    command -v ss >/dev/null 2>&1 || return 0
+    command -v ps >/dev/null 2>&1 || return 0
+
+    local line local_hp peer_hp lport peer_ip peer_port procs item pname pid args rest user tty dur key
+    local ssh_ports=()
+    local db_ports=()
+
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        local_hp="$(printf '%s\n' "$line" | awk '{print $4}')"
+        _ol_split_hp "$local_hp"
+        [ -n "$_OL_PORT" ] || continue
+        if [[ "$line" == *'"sshd",pid='* ]]; then
+            _ol_in_list "$_OL_PORT" "${ssh_ports[@]}" || ssh_ports+=("$_OL_PORT")
+        elif [[ "$line" == *'"dropbear",pid='* ]]; then
+            _ol_in_list "$_OL_PORT" "${db_ports[@]}" || db_ports+=("$_OL_PORT")
+        fi
+    done < <(ss -ltnpH 2>/dev/null)
+
+    declare -A seen_pid=()
+    if [ $((${#ssh_ports[@]} + ${#db_ports[@]})) -gt 0 ]; then
+        while IFS= read -r line; do
+            [[ "$line" == ESTAB* ]] || continue
+            local_hp="$(printf '%s\n' "$line" | awk '{print $4}')"
+            peer_hp="$(printf '%s\n' "$line" | awk '{print $5}')"
+            _ol_split_hp "$local_hp"
+            lport="$_OL_PORT"
+            _ol_split_hp "$peer_hp"
+            peer_ip="$_OL_ADDR"
+            peer_port="$_OL_PORT"
+            procs="$(printf '%s\n' "$line" | grep -oE '"[^"]+",pid=[0-9]+')"
+            [ -n "$procs" ] || continue
+
+            if _ol_in_list "$lport" "${ssh_ports[@]}"; then
+                while IFS= read -r item; do
+                    [ -n "$item" ] || continue
+                    pname="${item%%,pid=*}"
+                    pname="${pname#\"}"
+                    pname="${pname%\"}"
+                    pid="${item##*pid=}"
+                    [ "$pname" = "sshd" ] || continue
+                    key="o$pid"
+                    [ -n "${seen_pid[$key]:-}" ] && continue
+                    args="$(ps -o args= -p "$pid" 2>/dev/null || true)"
+                    user=""
+                    tty="-"
+                    case "$args" in
+                        "sshd: "*@*)
+                            rest="${args#sshd: }"
+                            user="${rest%%@*}"
+                            tty="${rest#*@}"
+                            tty="${tty%% *}"
+                            ;;
+                    esac
+                    if [ -z "$user" ]; then
+                        _ol_load_ssh_auth
+                        user="${OL_SSH_AUTH["${peer_ip}:${peer_port}"]:-}"
+                    fi
+                    [ -n "$user" ] || continue
+                    seen_pid[$key]=1
+                    dur="$(ps -o etimes= -p "$pid" 2>/dev/null | tr -d ' ')"
+                    OL_SESSION_LIST+=("openssh|$user|$peer_ip|$lport|$tty|${dur:-0}|$pid")
+                done <<< "$procs"
+            elif _ol_in_list "$lport" "${db_ports[@]}"; then
+                while IFS= read -r item; do
+                    [ -n "$item" ] || continue
+                    pname="${item%%,pid=*}"
+                    pname="${pname#\"}"
+                    pname="${pname%\"}"
+                    pid="${item##*pid=}"
+                    [ "$pname" = "dropbear" ] || continue
+                    key="d$pid"
+                    [ -n "${seen_pid[$key]:-}" ] && continue
+                    _ol_load_auth
+                    user="${OL_DB_AUTH[$pid]:-}"
+                    tty="-"
+                    if [ -z "$user" ]; then
+                        local child_info
+                        child_info="$(ps --ppid "$pid" -o user=,tty= 2>/dev/null | head -n 1 | tr -s ' ' | sed 's/^ //')"
+                        if [ -n "$child_info" ]; then
+                            user="${child_info%% *}"
+                            tty="${child_info#* }"
+                            tty="${tty%% *}"
+                        else
+                            continue
+                        fi
+                    else
+                        local child_tty
+                        child_tty="$(ps --ppid "$pid" -o tty= 2>/dev/null | head -n 1 | tr -d ' ')"
+                        [ -n "$child_tty" ] && tty="$child_tty"
+                    fi
+                    seen_pid[$key]=1
+                    dur="$(ps -o etimes= -p "$pid" 2>/dev/null | tr -d ' ')"
+                    OL_SESSION_LIST+=("dropbear|$user|$peer_ip|$lport|$tty|${dur:-0}|$pid")
+                done <<< "$procs"
+            fi
+        done < <(ss -tnp 2>/dev/null)
+    fi
+
+    local f tag cn real virt rx tx since since_epoch vuser cid cpid proto
+    for f in /etc/openvpn/server/openvpn-tcp.log /etc/openvpn/server/openvpn-udp.log; do
+        [ -r "$f" ] || continue
+        proto="TCP"
+        [[ "$f" == *udp* ]] && proto="UDP"
+        while IFS=, read -r tag cn real virt rx tx since since_epoch vuser cid cpid; do
+            [ "$tag" = "CLIENT_LIST" ] || continue
+            [ -n "$cn" ] || continue
+            _ol_split_hp "$real"
+            dur=0
+            case "$since_epoch" in '' | *[!0-9]*) dur=0 ;; *)
+                dur=$((OL_NOW - since_epoch))
+                [ "$dur" -lt 0 ] && dur=0
+                ;;
+            esac
+            OL_SESSION_LIST+=("openvpn|$cn|${_OL_ADDR:-${virt:-?}}|$proto|-|$dur|${cpid:--}")
+        done < <(grep '^CLIENT_LIST' "$f" 2>/dev/null)
+    done
+
+    _ol_load_xray
+}
+
+online_count() {
+    [ "$OL_LOADED" = "1" ] || online_refresh
+    local want="${1:-}" k c=0 row
+    if [ -z "$want" ]; then
+        printf '%s' "${#OL_SESSION_LIST[@]}"
+        return 0
+    fi
+    for row in "${OL_SESSION_LIST[@]}"; do
+        k="${row%%|*}"
+        case "$want" in
+            xray) [[ "$k" == xray:* ]] && c=$((c + 1)) ;;
+            xray-*) [ "$k" = "xray:${want#xray-}" ] && c=$((c + 1)) ;;
+            *) [ "$k" = "$want" ] && c=$((c + 1)) ;;
+        esac
+    done
+    printf '%s' "$c"
+}
+
+online_rows() {
+    [ "$OL_LOADED" = "1" ] || online_refresh
+    local want="${1:-}" k row
+    for row in "${OL_SESSION_LIST[@]}"; do
+        k="${row%%|*}"
+        case "$want" in
+            "") printf '%s\n' "$row" ;;
+            xray) [[ "$k" == xray:* ]] && printf '%s\n' "$row" ;;
+            xray-*) [ "$k" = "xray:${want#xray-}" ] && printf '%s\n' "$row" ;;
+            *) [ "$k" = "$want" ] && printf '%s\n' "$row" ;;
+        esac
+    done
+}
+
+online_xray_user_online() {
+    [ "$OL_LOADED" = "1" ] || online_refresh
+    [ -n "${OL_XRAY_ONLINE[$1]:-}" ] && printf '1' || printf '0'
+}
+
+online_xray_user_ips() {
+    [ "$OL_LOADED" = "1" ] || online_refresh
+    local v="${OL_XRAY_ONLINE[$1]:-}"
+    [ -n "$v" ] && printf '%s' "${v%%|*}"
+}
+
+online_xray_user_last() {
+    [ "$OL_LOADED" = "1" ] || online_refresh
+    local v="${OL_XRAY_ONLINE[$1]:-}"
+    if [ -n "$v" ]; then
+        local rest="${v#*|}"
+        printf '%s' "${rest%%|*}"
+        return 0
+    fi
+    v="${OL_XRAY_LAST[$1]:-}"
+    if [ -n "$v" ]; then
+        printf '%s' "${v%%|*}"
+        return 0
+    fi
+    printf '-'
+}
+
+online_xray_user_age() {
+    [ "$OL_LOADED" = "1" ] || online_refresh
+    local v="${OL_XRAY_ONLINE[$1]:-}" rest
+    if [ -n "$v" ]; then
+        rest="${v#*|}"
+        rest="${rest#*|}"
+        rest="${rest%%|*}"
+        case "$rest" in '' | *[!0-9]*) printf '0' ;; *) printf '%s' "$((OL_NOW - rest))" ;; esac
+        return 0
+    fi
+    v="${OL_XRAY_LAST[$1]:-}"
+    if [ -n "$v" ]; then
+        rest="${v##*|}"
+        case "$rest" in '' | *[!0-9]*) printf '0' ;; *) printf '%s' "$((OL_NOW - rest))" ;; esac
+        return 0
+    fi
+    printf '0'
+}
+
+online_protocol_users() {
+    local proto="$1" marker
+    case "$proto" in
+        vmess) marker='###' ;;
+        vless) marker='#&' ;;
+        trojan) marker='#!' ;;
+        shadowsocks) marker='#!#' ;;
+        *) return 0 ;;
+    esac
+    [ -r "$XRAY_CFG" ] || return 0
+    awk -v m="$marker" '$1 == m && $2 != "" {print $2}' "$XRAY_CFG" 2>/dev/null | awk '!seen[$0]++'
+}
+
+online_quota_used() {
+    local f="/etc/limit/$1/$2"
+    if [ -r "$f" ]; then
+        tr -cd '0-9' <"$f"
+    else
+        printf '0'
+    fi
+}
+
+online_quota_limit() {
+    local f="/etc/$1/$2"
+    if [ -r "$f" ]; then
+        tr -cd '0-9' <"$f"
+    else
+        printf '0'
+    fi
+}
+
+online_ip_limit() {
+    local f="/etc/kyt/limit/$1/ip/$2"
+    if [ -r "$f" ]; then
+        tr -cd '0-9' <"$f"
+    else
+        printf '0'
+    fi
+}
+
+online_render_protocol() {
+    local proto="$1" title="$2" svc="$3"
+    local user status ips last iplim limit used total=0 on=0
+    local -a users=()
+    [ "$OL_LOADED" = "1" ] || online_refresh
+    mapfile -t users < <(online_protocol_users "$proto")
+    for user in "${users[@]}"; do total=$((total + 1)); done
+    for user in "${users[@]}"; do
+        [ "$(online_xray_user_online "$user")" = "1" ] && on=$((on + 1))
+    done
+    clear
+    ui_header "$title" "Sesi aktif 5 menit terakhir"
+    ui_kv "Total akun" "$total"
+    ui_kv "Sedang online" "$on"
+    if [ "$total" -eq 0 ]; then
+        ui_warn "Belum ada akun ${proto} terdaftar."
+        return 0
+    fi
+    echo
+    ui_title "DAFTAR AKUN ${proto^^}"
+    ui_row "$(printf '%-12s %-7s %-18s %-16s' "USER" "STATUS" "IP AKTIF" "TERAKHIR")"
+    ui_sep
+    for user in "${users[@]}"; do
+        if [ "$(online_xray_user_online "$user")" = "1" ]; then
+            status="ONLINE"
+            ips="$(online_xray_user_ips "$user")"
+            ips="${ips//,/, }"
+            last="$(online_fmt_duration "$(online_xray_user_age "$user")") lalu"
+        else
+            status="OFFLINE"
+            ips="-"
+            last="$(online_xray_user_last "$user")"
+        fi
+        [ -n "$ips" ] || ips="-"
+        ui_row "$(printf '%-12.12s %-7.7s %-18.18s %-16.16s' "$user" "$status" "$ips" "$last")"
+    done
+    if [ "$on" -gt 0 ]; then
+        echo
+        ui_title "RINCIAN USER ONLINE"
+        for user in "${users[@]}"; do
+            [ "$(online_xray_user_online "$user")" = "1" ] || continue
+            ips="$(online_xray_user_ips "$user")"
+            ips="${ips//,/, }"
+            iplim="$(online_ip_limit "$svc" "$user")"
+            limit="$(online_quota_limit "$svc" "$user")"
+            used="$(online_quota_used "$svc" "$user")"
+            ui_row "$(printf '%-12.12s kuota %s / %s' "$user" "$(online_fmt_bytes "$used")" "$(online_fmt_bytes "$limit")")"
+            ui_row "$(printf '  IP: %-24.24s limit IP: %s' "$ips" "${iplim:-0}")"
+        done
+    fi
+}

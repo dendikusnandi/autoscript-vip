@@ -1,34 +1,109 @@
 import { execFile } from 'node:child_process';
+import fs from 'node:fs/promises';
 import net from 'node:net';
 import { promisify } from 'node:util';
-import type { ListeningPort, PortCheckResult, SystemTool, SystemToolsResult } from '../shared/types.js';
+import type { ListeningPort, PortCheckResult, PortProcess, SystemTool, SystemToolsResult } from '../shared/types.js';
 
 const execFileAsync = promisify(execFile);
 
-export async function listListeningPorts(): Promise<ListeningPort[]> {
-  const byPort = new Map<number, Set<string>>();
-  try {
-    const { stdout } = await execFileAsync('ss', ['-ltnH'], { timeout: 5000 });
-    for (const line of stdout.split('\n')) {
-      const cols = line.trim().split(/\s+/);
-      if (cols.length < 4) continue;
-      const local = cols[3];
-      if (!local) continue;
-      const idx = local.lastIndexOf(':');
-      if (idx === -1) continue;
-      const port = Number(local.slice(idx + 1));
-      const addr = local.slice(0, idx).replace(/^\[|\]$/g, '');
-      if (!Number.isInteger(port) || port <= 0) continue;
-      const set = byPort.get(port) ?? new Set<string>();
-      set.add(addr);
-      byPort.set(port, set);
-    }
-  } catch {
-    // ss tidak tersedia; kembalikan daftar kosong.
+interface RawPortProcess {
+  pid: number;
+  name: string;
+}
+
+interface ParsedSsLine {
+  port: number;
+  address: string;
+  processes: RawPortProcess[];
+}
+
+function parseSsLine(line: string): ParsedSsLine | null {
+  const trimmed = line.trim();
+  if (!trimmed) return null;
+  const cols = trimmed.split(/\s+/);
+  const local = cols[3];
+  if (!local) return null;
+  const idx = local.lastIndexOf(':');
+  if (idx === -1) return null;
+  const port = Number(local.slice(idx + 1));
+  const address = local.slice(0, idx).replace(/^\[|\]$/g, '');
+  if (!Number.isInteger(port) || port <= 0) return null;
+  const processes: RawPortProcess[] = [];
+  const re = /"([^"]+)",pid=(\d+)/g;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(trimmed)) !== null) {
+    const pid = Number(match[2]);
+    if (Number.isInteger(pid) && pid > 0) processes.push({ pid, name: match[1] ?? '' });
   }
-  return [...byPort.entries()]
-    .map(([port, addrs]) => ({ port, addresses: [...addrs].sort() }))
-    .sort((a, b) => a.port - b.port);
+  return { port, address, processes };
+}
+
+async function resolveProcesses(raw: RawPortProcess[]): Promise<PortProcess[]> {
+  const unique = new Map<number, RawPortProcess>();
+  for (const item of raw) {
+    if (!unique.has(item.pid)) unique.set(item.pid, item);
+  }
+  const resolved = await Promise.all(
+    [...unique.values()].map(async (item): Promise<PortProcess> => {
+      let cwd: string | null = null;
+      try {
+        cwd = await fs.readlink(`/proc/${item.pid}/cwd`);
+      } catch {
+        cwd = null;
+      }
+      return { pid: item.pid, name: item.name, cwd };
+    }),
+  );
+  return resolved.sort((a, b) => a.pid - b.pid);
+}
+
+export async function listListeningPorts(): Promise<ListeningPort[]> {
+  let stdout = '';
+  let withProcesses = true;
+  try {
+    ({ stdout } = await execFileAsync('ss', ['-ltnpH'], { timeout: 5000 }));
+  } catch {
+    withProcesses = false;
+    try {
+      ({ stdout } = await execFileAsync('ss', ['-ltnH'], { timeout: 5000 }));
+    } catch {
+      // ss tidak tersedia; kembalikan daftar kosong.
+      return [];
+    }
+  }
+  const byPort = new Map<number, { addresses: Set<string>; raw: RawPortProcess[] }>();
+  for (const line of stdout.split('\n')) {
+    const parsed = parseSsLine(line);
+    if (!parsed) continue;
+    const bucket = byPort.get(parsed.port) ?? { addresses: new Set<string>(), raw: [] };
+    bucket.addresses.add(parsed.address);
+    bucket.raw.push(...parsed.processes);
+    byPort.set(parsed.port, bucket);
+  }
+  const entries = [...byPort.entries()];
+  const resolved = await Promise.all(
+    entries.map(async ([port, bucket]) => ({
+      port,
+      addresses: [...bucket.addresses].sort(),
+      processes: withProcesses ? await resolveProcesses(bucket.raw) : [],
+    })),
+  );
+  return resolved.sort((a, b) => a.port - b.port);
+}
+
+async function processesForPort(port: number): Promise<PortProcess[]> {
+  try {
+    const { stdout } = await execFileAsync('ss', ['-ltnpH', `sport = :${port}`], { timeout: 3000 });
+    const raw: RawPortProcess[] = [];
+    for (const line of stdout.split('\n')) {
+      const parsed = parseSsLine(line);
+      if (!parsed || parsed.port !== port) continue;
+      raw.push(...parsed.processes);
+    }
+    return await resolveProcesses(raw);
+  } catch {
+    return [];
+  }
 }
 
 interface ToolSpec {
@@ -187,14 +262,14 @@ export function installCommandForTool(key: string): string | null {
 
 export async function checkPort(port: number, host = '127.0.0.1', timeoutMs = 700): Promise<PortCheckResult> {
   const started = Date.now();
-  return new Promise((resolve) => {
+  const open = await new Promise<boolean>((resolve) => {
     const socket = new net.Socket();
     let settled = false;
-    const done = (open: boolean): void => {
+    const done = (result: boolean): void => {
       if (settled) return;
       settled = true;
       socket.destroy();
-      resolve({ port, open, latencyMs: open ? Date.now() - started : null });
+      resolve(result);
     };
     socket.setTimeout(timeoutMs);
     socket.once('connect', () => done(true));
@@ -202,4 +277,10 @@ export async function checkPort(port: number, host = '127.0.0.1', timeoutMs = 70
     socket.once('error', () => done(false));
     socket.connect(port, host);
   });
+  return {
+    port,
+    open,
+    latencyMs: open ? Date.now() - started : null,
+    processes: open ? await processesForPort(port) : [],
+  };
 }

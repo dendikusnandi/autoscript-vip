@@ -1,7 +1,6 @@
 # 🚀 SCRIPT AUTO INSTALL SSH & XRAY MULTIPORT
 
-**Base Script by:** Arya Blitar
-**Modified by:** Dendi Kusnandi
+**Author:** Dendi Kusnandi
 
 ---
 
@@ -181,9 +180,7 @@ Jika ada pertanyaan atau butuh bantuan, hubungi saya di:
 
 ---
 
-## 🙏 PENUTUP & KREDIT
-
-Terima kasih banyak kepada **ARYA BLITAR** atas script dasarnya yang luar biasa sehingga saya bisa melakukan modifikasi ini.
+## 🙏 PENUTUP
 
 Gunakan script ini dengan bijak. Dilarang keras untuk diperjualbelikan karena script ini didapatkan secara gratis.
 

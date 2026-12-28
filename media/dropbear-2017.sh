@@ -77,6 +77,25 @@ for pkg in dropbear dropbear-bin; do
   fi
 done
 
+ensure_dropbear_banner() {
+  local conf=/etc/default/dropbear
+  [ -f /etc/issue.net ] || return 0
+  [ -f "$conf" ] || return 0
+  if grep -q '^DROPBEAR_BANNER=' "$conf"; then
+    sed -i 's@^DROPBEAR_BANNER=.*@DROPBEAR_BANNER="/etc/issue.net"@' "$conf"
+  else
+    printf '\nDROPBEAR_BANNER="/etc/issue.net"\n' >>"$conf"
+  fi
+  if grep -q '^DROPBEAR_EXTRA_ARGS=' "$conf"; then
+    grep -q '^DROPBEAR_EXTRA_ARGS=.*-b /etc/issue\.net' "$conf" || \
+      sed -i 's@^\(DROPBEAR_EXTRA_ARGS=.*"\)$@\1 -b /etc/issue.net@' "$conf"
+  else
+    printf 'DROPBEAR_EXTRA_ARGS="-p 109 -b /etc/issue.net"\n' >>"$conf"
+  fi
+}
+
+ensure_dropbear_banner
+
 if systemctl list-unit-files 2>/dev/null | grep -q '^dropbear\.service'; then
   systemctl daemon-reload >/dev/null 2>&1 || true
   systemctl restart dropbear

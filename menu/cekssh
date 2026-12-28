@@ -1,104 +1,88 @@
 #!/bin/bash
-# Cek user yang sedang login: Dropbear, OpenSSH, dan OpenVPN (bila ada).
+# Cek semua user yang sedang online: OpenSSH, Dropbear, OpenVPN, dan Xray.
 for _ui in /usr/local/sbin/ui /opt/autoxray/menu/ui "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")/ui"; do
     [ -f "$_ui" ] && { . "$_ui"; break; }
 done
 type ui_header >/dev/null 2>&1 || { echo "Pustaka UI (ui) belum terpasang. Jalankan Update Menu."; exit 1; }
 
-cari_log() {
-    for f in /var/log/auth.log /var/log/secure; do
-        [ -f "$f" ] && { echo "$f"; return; }
-    done
-    echo ""
-}
-LOG="$(cari_log)"
-
-# Baris log terakhir untuk PID tertentu.
-baris_log() {
-    local pattern="$1" extra="$2"
-    [ -n "$LOG" ] || return 0
-    grep -E "$pattern" "$LOG" 2>/dev/null | grep -E "$extra" 2>/dev/null | tail -1
-}
-
-ip_dari_who() {
-    local tty="$1"
-    who 2>/dev/null | awk -v t="$tty" '$2 == t {print $NF}' | tr -d '()'
-}
-
-clear
-ui_header "CEK USER YANG SEDANG ONLINE" "Dropbear · OpenSSH · OpenVPN"
-[ -z "$LOG" ] && ui_warn "Log autentikasi tidak ada, IP dibaca dari perintah who."
-
-echo
-ui_title "[ DROPBEAR ]"
-ui_row "$(printf '%-8s %-14s %-32s' "PID" "USER" "IP")"
-ui_sep
-db_total=0
-while read -r PID; do
-    [ -n "$PID" ] || continue
-    LINE="$(baris_log "dropbear\[$PID\]:" "Password auth succeeded")"
-    [ -n "$LINE" ] || LINE="$(baris_log "dropbear\[$PID\]:" "Pubkey auth succeeded")"
-    [ -n "$LINE" ] || continue
-    USER="$(printf '%s\n' "$LINE" | sed -n "s/.*succeeded for '\\([^']*\\)'.*/\\1/p")"
-    IP="$(printf '%s\n' "$LINE" | sed -n 's/.*from \([0-9a-fA-F.:]*\):[0-9]*$/\1/p')"
-    [ -n "$USER" ] || USER="?"
-    [ -n "$IP" ] || IP="?"
-    ui_row "$(printf '%-8s %-14s %-32s' "$PID" "$USER" "$IP")"
-    db_total=$((db_total + 1))
-done < <(ps -eo pid=,args= | awk '$2 ~ /(^|\/)dropbear$/ {print $1}')
-[ "$db_total" -eq 0 ] && ui_row "(tidak ada sesi Dropbear aktif)"
-ui_footer
-
-echo
-ui_title "[ OPENSSH ]"
-ui_row "$(printf '%-8s %-13s %-9s %-24s' "PID" "USER" "TTY" "IP")"
-ui_sep
-ssh_total=0
-while read -r PID UINFO; do
-    [ -n "$PID" ] || continue
-    USER="${UINFO%%@*}"
-    TTY="${UINFO#*@}"
-    LINE="$(baris_log "sshd\[$PID\]:" "Accepted (password|publickey|keyboard-interactive)")"
-    IP=""
-    if [ -n "$LINE" ]; then
-        IP="$(printf '%s\n' "$LINE" | sed -n 's/.* from \([0-9a-fA-F.:]*\) port [0-9]*.*/\1/p')"
-    fi
-    [ -n "$IP" ] || IP="$(ip_dari_who "$TTY")"
-    [ -n "$IP" ] || IP="?"
-    ui_row "$(printf '%-8s %-13s %-9s %-24s' "$PID" "$USER" "$TTY" "$IP")"
-    ssh_total=$((ssh_total + 1))
-done < <(ps -eo pid=,args= | awk '
-    {
-        p = $2; sub(/.*\//, "", p)
-        if (p == "sshd:" && $3 ~ /@/) {
-            u = $3; sub(/@.*/, "", u)
-            t = $3; sub(/^[^@]*@/, "", t)
-            print $1, u "@" t
-        }
-    }')
-[ "$ssh_total" -eq 0 ] && ui_row "(tidak ada sesi OpenSSH aktif)"
-ui_footer
-
-echo
-ui_header "TOTAL ONLINE"
-ui_kv "Dropbear" "$db_total"
-ui_kv "OpenSSH" "$ssh_total"
-ui_kv "Total Sesi" "$((db_total + ssh_total))"
-ui_footer
-
-for vpn in openvpn-tcp openvpn-udp; do
-    logfile="/etc/openvpn/server/${vpn}.log"
-    [ -f "$logfile" ] || continue
-    echo
-    ui_header "OPENVPN ${vpn#openvpn-}" "Daftar client terhubung"
-    ui_row "$(printf '%-16s %-18s %-20s' "USERNAME" "IP ADDRESS" "CONNECTED")"
-    ui_sep
-    grep -w "^CLIENT_LIST" "$logfile" 2>/dev/null | cut -d ',' -f 2,3,8 | awk -F, '{
-        printf "%-16s %-18s %-20s\n", $1, $2, $3
-    }' | while IFS= read -r baris; do ui_row "$baris"; done
-    ui_footer
+for _ol in /usr/local/sbin/online-lib /opt/autoxray/menu/online-lib "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")/online-lib"; do
+    [ -f "$_ol" ] && { . "$_ol"; break; }
 done
+type online_refresh >/dev/null 2>&1 || { echo "Pustaka online-lib belum terpasang. Jalankan Update Menu."; exit 1; }
+
+online_refresh
+clear
+ui_header "USER ONLINE" "OpenSSH · Dropbear · OpenVPN · Xray"
+ui_kv "Total online" "$(online_count) sesi"
+ui_kv "SSH/Dropbear" "$(online_count openssh) / $(online_count dropbear)"
+ui_kv "OpenVPN" "$(online_count openvpn)"
+ui_kv "Xray (semua)" "$(online_count xray)"
+ui_kv "VMess / VLESS" "$(online_count xray-vmess) / $(online_count xray-vless)"
+ui_kv "Trojan / SS" "$(online_count xray-trojan) / $(online_count xray-shadowsocks)"
+
+label_ip() {
+    if [ "$1" = "127.0.0.1" ] || [ "$1" = "::1" ]; then
+        printf '%s' "$1 (WS)"
+    else
+        printf '%s' "$1"
+    fi
+}
+
+render_ssh_section() {
+    local kind="$1" title="$2" csv
+    csv="$(online_count "$kind")"
+    echo
+    ui_title "[ $title ] ($csv)"
+    if [ "$csv" -eq 0 ]; then
+        ui_row "Tidak ada sesi aktif."
+        return 0
+    fi
+    ui_row "$(printf '%-10s %-18s %-5s %-6s %-7s' "USER" "IP" "PORT" "TTY" "LAMA")"
+    ui_sep
+    while IFS='|' read -r _k user ip port tty dur _pid; do
+        [ "$_k" = "$kind" ] || continue
+        ui_row "$(printf '%-10.10s %-18.18s %-5.5s %-6.6s %-7.7s' \
+            "$user" "$(label_ip "$ip")" "$port" "$tty" "$(online_fmt_duration "$dur")")"
+    done < <(online_rows "$kind")
+}
+
+render_ssh_section openssh "OPENSSH"
+render_ssh_section dropbear "DROPBEAR"
 
 echo
+ui_title "[ OPENVPN ] ($(online_count openvpn))"
+if [ "$(online_count openvpn)" -eq 0 ]; then
+    ui_row "Tidak ada sesi aktif."
+else
+    ui_row "$(printf '%-10s %-18s %-5s %-7s' "USER" "IP" "PROTO" "LAMA")"
+    ui_sep
+    while IFS='|' read -r _k user ip proto _tty dur _pid; do
+        [ "$_k" = "openvpn" ] || continue
+        ui_row "$(printf '%-10.10s %-18.18s %-5.5s %-7.7s' \
+            "$user" "$ip" "$proto" "$(online_fmt_duration "$dur")")"
+    done < <(online_rows openvpn)
+fi
+
+echo
+ui_title "[ XRAY ] ($(online_count xray))"
+if [ "$(online_count xray)" -eq 0 ]; then
+    ui_row "Tidak ada sesi aktif."
+else
+    ui_row "$(printf '%-7s %-14s %-15s %-10s' "PROTO" "USER" "IP" "TERAKHIR")"
+    ui_sep
+    while IFS='|' read -r kind user ip _port _tty dur _pid; do
+        [[ "$kind" == xray:* ]] || continue
+        ui_row "$(printf '%-7.7s %-14.14s %-15.15s %-10s' \
+            "${kind#xray:}" "$user" "$ip" "$(online_fmt_duration "$dur") lalu")"
+    done < <(online_rows xray)
+fi
+
+if [ ! -s "$XRAY_ACCESS" ] && [ "$(online_count xray)" -eq 0 ]; then
+    echo
+    ui_warn "Log akses Xray kosong. Pastikan loglevel info di /etc/xray/config.json."
+fi
+
+ui_footer "Xray online = aktivitas dalam $((ONLINE_XRAY_WINDOW / 60)) menit terakhir."
 ui_pause "Tekan tombol apa saja untuk kembali..."
-exec menu
+clear
+menu

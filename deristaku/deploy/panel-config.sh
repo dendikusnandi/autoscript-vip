@@ -163,7 +163,7 @@ restart_panel() {
   local port i code
   port="$(panel_port)"
   for i in $(seq 1 30); do
-    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:$port/api/auth/me" 2>/dev/null || true)"
+    code="$(curl -s --noproxy '*' -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:$port/api/auth/me" 2>/dev/null || true)"
     if [ "$code" = "200" ] || [ "$code" = "401" ]; then
       ok "Panel aktif di http://127.0.0.1:$port"
       return 0
@@ -176,7 +176,7 @@ restart_panel() {
 login_status() {
   local pass="$1" port
   port="$(panel_port)"
-  curl -s -o /dev/null -w '%{http_code}' --max-time 5 -X POST \
+  curl -s --noproxy '*' -o /dev/null -w '%{http_code}' --max-time 5 -X POST \
     -H 'Content-Type: application/json' \
     --data-binary @<(TEST_PASSWORD="$pass" node -e 'process.stdout.write(JSON.stringify({ password: process.env.TEST_PASSWORD || "" }))') \
     "http://127.0.0.1:$port/api/auth/login" 2>/dev/null || echo 000
@@ -976,6 +976,55 @@ cmd_cleanup_domain() {
 }
 
 # ---------- Perintah: status / check / log ----------
+port_owners() {
+  local p="$1"
+  [ -n "$p" ] && [ "$p" != "0" ] || return 0
+  command -v ss >/dev/null 2>&1 || return 0
+  ss -ltnpH "sport = :$p" 2>/dev/null | grep -oE '"[^"]+",pid=[0-9]+' | sort -u | while IFS= read -r item; do
+    local name pid cwd
+    name="${item%%,pid=*}"
+    name="${name#\"}"
+    name="${name%\"}"
+    pid="${item##*pid=}"
+    cwd="$(readlink -f "/proc/$pid/cwd" 2>/dev/null || true)"
+    printf '%s|%s|%s\n' "$name" "$pid" "$cwd"
+  done
+}
+
+port_owner_text() {
+  local p="$1" out="" name pid cwd
+  while IFS='|' read -r name pid cwd; do
+    [ -n "$name" ] || continue
+    [ -n "$out" ] && out="$out, "
+    out="${out}${name} PID $pid${cwd:+, $cwd}"
+  done < <(port_owners "$p")
+  printf '%s' "$out"
+}
+
+port_owned_by_panel() {
+  local p="$1" name pid cwd
+  while IFS='|' read -r name pid cwd; do
+    [ -n "$cwd" ] || continue
+    case "$cwd" in
+      "$APP_DIR" | "$APP_DIR"/*) return 0 ;;
+    esac
+  done < <(port_owners "$p")
+  return 1
+}
+
+ui_port_owners_row() {
+  local p="$1" name pid cwd first=1
+  while IFS='|' read -r name pid cwd; do
+    [ -n "$name" ] || continue
+    if [ "$first" = 1 ]; then
+      ui_row "Pemilik port" "$name PID $pid${cwd:+, $cwd}"
+      first=0
+    else
+      ui_row "" "$name PID $pid${cwd:+, $cwd}"
+    fi
+  done < <(port_owners "$p")
+}
+
 cmd_status() {
   require_env
   local domain port hp state token verify vstatus vmsg zones_count pass code
@@ -992,6 +1041,8 @@ cmd_status() {
   else
     ui_row "Service" "Tidak aktif ($SERVICE)" "$RED"
   fi
+  ui_row "Folder panel" "$APP_DIR"
+  ui_row "Folder data" "$(data_dir)"
   ui_row "Domain" "$domain"
   if [ "$hp" = "443" ] || [ "$hp" = "0" ]; then
     ui_row "URL" "https://$domain" "$C"
@@ -999,6 +1050,16 @@ cmd_status() {
     ui_row "URL" "https://$domain:$hp" "$C"
   fi
   ui_row "Panel lokal" "http://127.0.0.1:$port"
+  if port_listening "$port"; then
+    if port_owned_by_panel "$port"; then
+      ui_row "Port panel" "$port - panel $SERVICE" "$GREEN"
+    else
+      ui_row "Port panel" "$port - proses lain" "$YELLOW"
+    fi
+    ui_port_owners_row "$port"
+  else
+    ui_row "Port panel" "$port - tertutup" "$RED"
+  fi
   ui_row "IP VPS" "$(vps_ip_env)"
   ui_row "Port nginx" "HTTP $(http_port) / HTTPS $(https_port)"
   token="$(cf_token)"
@@ -1066,7 +1127,7 @@ cmd_check() {
     *"test is successful"*) ntest="ok" ;;
     *) ntest="fail" ;;
   esac
-  code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 4 "http://127.0.0.1:$port/api/auth/me" 2>/dev/null || echo 000)"
+  code="$(curl -s --noproxy '*' -o /dev/null -w '%{http_code}' --max-time 4 "http://127.0.0.1:$port/api/auth/me" 2>/dev/null || echo 000)"
   echo
   ui_top
   ui_title "CEK IP VPS, PORT & LAYANAN"
@@ -1076,18 +1137,29 @@ cmd_check() {
   if [ -n "$pub" ] && [ -n "$ip" ] && [ "$pub" != "$ip" ]; then
     ui_row "Catatan" "IP publik != IP panel" "$YELLOW"
   fi
+  ui_row "Folder panel" "$APP_DIR"
+  ui_row "Folder data" "$(data_dir)"
   ui_row "Domain panel" "$(current_domain)"
   ui_mid
-  if [ "$sstate" = "active" ]; then ui_row "Service deristaku" "Aktif" "$GREEN"; else ui_row "Service deristaku" "Mati" "$RED"; fi
+  if [ "$sstate" = "active" ]; then ui_row "Service panel" "Aktif" "$GREEN"; else ui_row "Service panel" "Mati" "$RED"; fi
   if [ "$nstate" = "active" ] && [ "$ntest" = "ok" ]; then ui_row "Nginx" "Aktif - konfigurasi valid" "$GREEN"; else ui_row "Nginx" "$nstate - konfigurasi $ntest" "$YELLOW"; fi
   if [ "$code" = "200" ] || [ "$code" = "401" ]; then ui_row "Panel HTTP" "Merespons ($code)" "$GREEN"; else ui_row "Panel HTTP" "Tidak merespons ($code)" "$RED"; fi
   ui_mid
-  if port_listening "$port"; then ui_row "Port panel" "$port  terbuka" "$GREEN"; else ui_row "Port panel" "$port  tertutup" "$RED"; fi
+  if ! port_listening "$port"; then
+    ui_row "Port panel" "$port  tertutup" "$RED"
+  else
+    if port_owned_by_panel "$port"; then
+      ui_row "Port panel" "$port - panel $SERVICE" "$GREEN"
+    else
+      ui_row "Port panel" "$port - proses lain" "$YELLOW"
+    fi
+    ui_port_owners_row "$port"
+  fi
   if [ "$http_p" != "0" ]; then
-    if port_listening "$http_p"; then ui_row "Port HTTP" "$http_p  terbuka" "$GREEN"; else ui_row "Port HTTP" "$http_p  tertutup" "$RED"; fi
+    if port_listening "$http_p"; then ui_row "Port HTTP" "$http_p - $(port_owner_text "$http_p")" "$GREEN"; else ui_row "Port HTTP" "$http_p - tertutup" "$RED"; fi
   fi
   if [ "$hp" != "0" ]; then
-    if port_listening "$hp"; then ui_row "Port HTTPS" "$hp  terbuka" "$GREEN"; else ui_row "Port HTTPS" "$hp  tertutup" "$RED"; fi
+    if port_listening "$hp"; then ui_row "Port HTTPS" "$hp - $(port_owner_text "$hp")" "$GREEN"; else ui_row "Port HTTPS" "$hp - tertutup" "$RED"; fi
   fi
   if [ -z "$(cf_token)" ]; then
     ui_row "Token CF" "Belum diatur" "$YELLOW"
@@ -1103,11 +1175,23 @@ cmd_check() {
         try {
           const arr = JSON.parse(d || "[]");
           const online = arr.filter((a) => a.pm2_env && a.pm2_env.status === "online").length;
-          const names = arr.map((a) => a.name).join(", ");
-          console.log("PM2|" + online + " online / " + arr.length + " total" + (names ? " (" + names + ")" : ""));
-        } catch { console.log("PM2|tidak terbaca"); }
+          console.log("PM2SUM|" + online + " online / " + arr.length + " total");
+          for (const a of arr) {
+            const st = (a.pm2_env && a.pm2_env.status) || "unknown";
+            const cwd = (a.pm2_env && a.pm2_env.pm_cwd) || "-";
+            console.log("PM2APP|" + a.name + "|" + st + "|" + cwd);
+          }
+        } catch { console.log("PM2SUM|tidak terbaca"); }
       });
-    ' | while IFS='|' read -r k v; do [ "$k" = "PM2" ] && ui_row "Aplikasi PM2" "$v"; done
+    ' | while IFS='|' read -r k a b c; do
+      case "$k" in
+        PM2SUM) ui_row "Aplikasi PM2" "$a" ;;
+        PM2APP)
+          if [ "$b" = "online" ]; then pcol="$GREEN"; else pcol="$YELLOW"; fi
+          ui_row "  $a" "$b - $c" "$pcol"
+          ;;
+      esac
+    done
   else
     ui_row "Aplikasi PM2" "PM2 belum terpasang"
   fi

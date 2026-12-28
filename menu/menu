@@ -4,6 +4,9 @@ for _ui in /usr/local/sbin/ui /opt/autoxray/menu/ui "$(dirname "$(readlink -f "$
     [ -f "$_ui" ] && { . "$_ui"; break; }
 done
 type ui_header >/dev/null 2>&1 || { echo "Pustaka UI (ui) belum terpasang. Jalankan Update Menu."; exit 1; }
+for _ol in /usr/local/sbin/online-lib /opt/autoxray/menu/online-lib "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")/online-lib"; do
+    [ -f "$_ol" ] && { . "$_ol"; break; }
+done
 
 clear
 
@@ -78,33 +81,33 @@ else
     vma=0; vla=0; trb=0; ssa=0
 fi
 
-# Sesi login aktif: OpenSSH, Dropbear, dan OpenVPN (bila ada)
-auth_log=""
-for _f in /var/log/auth.log /var/log/secure; do
-    [ -f "$_f" ] && { auth_log="$_f"; break; }
-done
+# Sesi login aktif: OpenSSH, Dropbear, OpenVPN, dan Xray (semua protokol)
 online_ssh=0
-while read -r _pid _uinfo; do
-    [ -n "$_pid" ] || continue
-    online_ssh=$((online_ssh + 1))
-done < <(ps -eo pid=,args= 2>/dev/null | awk '{
-    p = $2; sub(/.*\//, "", p)
-    if (p == "sshd:" && $3 ~ /@/) print $1, $3
-}')
 online_db=0
-if [ -n "$auth_log" ]; then
-    while read -r _pid; do
-        [ -n "$_pid" ] || continue
-        grep -qE "dropbear\[$_pid\]: (Password|Pubkey) auth succeeded" "$auth_log" 2>/dev/null && online_db=$((online_db + 1))
-    done < <(ps -eo pid=,args= 2>/dev/null | awk '$2 ~ /(^|\/)dropbear$/ {print $1}')
-fi
 online_vpn=0
-for _f in /etc/openvpn/server/openvpn-tcp.log /etc/openvpn/server/openvpn-udp.log; do
-    [ -f "$_f" ] || continue
-    _c=$(grep -c '^CLIENT_LIST' "$_f" 2>/dev/null)
-    online_vpn=$((online_vpn + _c))
-done
-online_total=$((online_ssh + online_db + online_vpn))
+online_xray=0
+if type online_refresh >/dev/null 2>&1; then
+    online_refresh
+    online_ssh=$(online_count openssh)
+    online_db=$(online_count dropbear)
+    online_vpn=$(online_count openvpn)
+    online_xray=$(online_count xray)
+else
+    # Cadangan bila online-lib belum terpasang
+    while read -r _pid _uinfo; do
+        [ -n "$_pid" ] || continue
+        online_ssh=$((online_ssh + 1))
+    done < <(ps -eo pid=,args= 2>/dev/null | awk '{
+        p = $2; sub(/.*\//, "", p)
+        if (p == "sshd:" && $3 ~ /@/) print $1, $3
+    }')
+    for _f in /etc/openvpn/server/openvpn-tcp.log /etc/openvpn/server/openvpn-udp.log; do
+        [ -f "$_f" ] || continue
+        _c=$(grep -c '^CLIENT_LIST' "$_f" 2>/dev/null)
+        online_vpn=$((online_vpn + _c))
+    done
+fi
+online_total=$((online_ssh + online_db + online_vpn + online_xray))
 
 ui_blank
 ui_header "AUTOSCRIPT-VIP" "Panel Kontrol VPS · dendikusnandi/autoscript-vip"
@@ -143,7 +146,7 @@ if [ "$UI_WIDTH" -ge 56 ]; then
     ui_row "$(printf ' %-17s : %-5s  %-17s : %s' "SSH/OPENVPN/UDP" "$SSH_AKUN" "VMESS/WS/GRPC" "$vma")"
     ui_row "$(printf ' %-17s : %-5s  %-17s : %s' "VLESS/WS/GRPC" "$vla" "TROJAN/WS/GRPC" "$trb")"
     ui_row "$(printf ' %-17s : %-5s  %-17s : %s' "SHADOW/WS/GRPC" "$ssa" "USER ONLINE" "$online_total")"
-    ui_row "$(printf ' %-17s : SSH %s · Dropbear %s · VPN %s' "RINCIAN ONLINE" "$online_ssh" "$online_db" "$online_vpn")"
+    ui_row "$(printf ' %-17s : SSH %s · DB %s · VPN %s · XR %s' "RINCIAN ONLINE" "$online_ssh" "$online_db" "$online_vpn" "$online_xray")"
 else
     ui_kv "SSH/OPENVPN/UDP" "$SSH_AKUN"
     ui_kv "VMESS/WS/GRPC" "$vma"
@@ -151,7 +154,7 @@ else
     ui_kv "TROJAN/WS/GRPC" "$trb"
     ui_kv "SHADOW/WS/GRPC" "$ssa"
     ui_kv "USER ONLINE" "$online_total"
-    ui_kv "SSH / DROPBEAR / VPN" "$online_ssh / $online_db / $online_vpn"
+    ui_kv "SSH/DB/VPN/XRAY" "$online_ssh / $online_db / $online_vpn / $online_xray"
 fi
 ui_footer
 
@@ -189,7 +192,7 @@ case "$opt" in
 15) clear; addhost ;;
 16) clear; fixcert ;;
 17) clear; nano /etc/issue.net; menu ;;
-18) clear; systemctl restart dropbear 2>/dev/null || /etc/init.d/dropbear restart; menu ;;
+18) clear; systemctl restart ssh 2>/dev/null || systemctl restart sshd 2>/dev/null || true; systemctl restart dropbear 2>/dev/null || /etc/init.d/dropbear restart; menu ;;
 19) clear; speedtest ;;
 20) clear; m-system ;;
 21) clear; m-deristaku ;;

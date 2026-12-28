@@ -95,7 +95,10 @@ export function PortsView({ entries, simulate, onCreateMapping }: PortsViewProps
           <div className="card-head">
             <div>
               <h2 className="card-title">Cek port</h2>
-              <p className="card-desc">Panel mencoba konek ke 127.0.0.1:port dari dalam VPS untuk memastikan ada aplikasi yang listen.</p>
+              <p className="card-desc">
+                Panel mencoba konek ke 127.0.0.1:port dari dalam VPS, lalu menampilkan proses, PID, dan folder kerja
+                aplikasi yang memakai port tersebut.
+              </p>
             </div>
           </div>
           <div className="card-body">
@@ -134,6 +137,11 @@ export function PortsView({ entries, simulate, onCreateMapping }: PortsViewProps
                   {checkResult.open
                     ? `Port ${checkResult.port} terbuka — ada aplikasi yang listen (respons ${checkResult.latencyMs ?? 0} ms).`
                     : `Port ${checkResult.port} tertutup — belum ada aplikasi yang listen di 127.0.0.1:${checkResult.port}.`}
+                  {checkResult.processes.length > 0
+                    ? ` Proses: ${checkResult.processes
+                        .map((p) => `${p.name} PID ${p.pid}${p.cwd ? ` di folder ${p.cwd}` : ''}`)
+                        .join('; ')}.`
+                    : ''}
                   {(pm2ByPort.get(checkResult.port) ?? []).length > 0
                     ? ` Aplikasi PM2 di port ini: ${(pm2ByPort.get(checkResult.port) ?? [])
                         .map((a) => `${a.name} (${a.process?.status ?? 'belum berjalan'})`)
@@ -189,6 +197,15 @@ export function PortsView({ entries, simulate, onCreateMapping }: PortsViewProps
                           <strong>Tanpa mapping</strong>
                           <span>Port ini dipakai layanan lain di VPS.</span>
                         </>
+                      )}
+                      {p.processes.length > 0 ? (
+                        <span className="mono" title="Proses, PID, dan folder kerja pemilik port">
+                          Proses: {p.processes
+                            .map((proc) => `${proc.name} (PID ${proc.pid}${proc.cwd ? ` · ${proc.cwd}` : ''})`)
+                            .join(' | ')}
+                        </span>
+                      ) : (
+                        <span>Proses pemilik port tidak terlihat (butuh akses root untuk membaca PID/folder).</span>
                       )}
                       {pm2Owners.length > 0 ? (
                         <div className="chips" style={{ marginTop: 6 }}>

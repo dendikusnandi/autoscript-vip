@@ -56,9 +56,16 @@ export interface PublicSettings {
   theme: ThemeColors;
 }
 
+export interface PortProcess {
+  pid: number;
+  name: string;
+  cwd: string | null;
+}
+
 export interface ListeningPort {
   port: number;
   addresses: string[];
+  processes: PortProcess[];
 }
 
 export interface PortsResponse {
@@ -70,6 +77,7 @@ export interface PortCheckResult {
   port: number;
   open: boolean;
   latencyMs: number | null;
+  processes: PortProcess[];
 }
 
 export interface ApiOk<T> {

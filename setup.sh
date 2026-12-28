@@ -861,8 +861,20 @@ fi
 
 clear
 # banner
-echo "Banner /etc/issue.net" >>/etc/ssh/sshd_config
-sed -i 's@DROPBEAR_BANNER=""@DROPBEAR_BANNER="/etc/issue.net"@g' /etc/default/dropbear
+grep -qE '^[[:space:]]*Banner[[:space:]]+/etc/issue\.net' /etc/ssh/sshd_config || echo "Banner /etc/issue.net" >>/etc/ssh/sshd_config
+if [ -f /etc/default/dropbear ]; then
+    if grep -q '^DROPBEAR_BANNER=' /etc/default/dropbear; then
+        sed -i 's@^DROPBEAR_BANNER=.*@DROPBEAR_BANNER="/etc/issue.net"@' /etc/default/dropbear
+    else
+        echo 'DROPBEAR_BANNER="/etc/issue.net"' >>/etc/default/dropbear
+    fi
+    if grep -q '^DROPBEAR_EXTRA_ARGS=' /etc/default/dropbear; then
+        grep -q '^DROPBEAR_EXTRA_ARGS=.*-b /etc/issue\.net' /etc/default/dropbear || \
+            sed -i 's@^\(DROPBEAR_EXTRA_ARGS=.*"\)$@\1 -b /etc/issue.net@' /etc/default/dropbear
+    else
+        echo 'DROPBEAR_EXTRA_ARGS="-p 109 -b /etc/issue.net"' >>/etc/default/dropbear
+    fi
+fi
 print_success "Fail2ban Installed"
 }
 
@@ -960,7 +972,7 @@ function menu(){
     print_install "Memasang Menu Packet"
     mkdir -p /usr/local/sbin /opt/autoxray/menu
     mkdir -p /etc/autoscript-vip
-    MENU_FILES="addhost addss addssh addtr addvless addws asu autobackup autokill autoreboot backup bw ceklim cekss cekssh cektr cekvless cekws clearcache clearlog delexp delss delssh deltr delvless delws fixcert kacuk kontol limitspeed lock m-deristaku m-noob m-slowdns m-sshws m-ssws m-system m-trojan m-vless m-vmess member menu menu-backup prot renewss renewssh renewtr renewvless renewws restart restore run sdo speedtest tendang trial trialss trialtr trialvless trialws udepe ui unlock update-menu xp"
+    MENU_FILES="addhost addss addssh addtr addvless addws asu autobackup autokill autoreboot backup bw ceklim cekss cekssh cektr cekvless cekws clearcache clearlog delexp delss delssh deltr delvless delws fixcert kacuk kontol limitspeed lock m-deristaku m-noob m-slowdns m-sshws m-ssws m-system m-trojan m-vless m-vmess member menu menu-backup online-lib prot renewss renewssh renewtr renewvless renewws restart restore run sdo speedtest tendang trial trialss trialtr trialvless trialws udepe ui unlock update-menu xp"
     for file in $MENU_FILES; do
         fetch_file "menu/$file" "/usr/local/sbin/$file" >/dev/null 2>&1 || { print_error "Menu $file tidak ditemukan"; exit 1; }
         chmod +x "/usr/local/sbin/$file"
