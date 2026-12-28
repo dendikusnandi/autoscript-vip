@@ -55,7 +55,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     originKey: process.env.DERISTAKU_ORIGIN_KEY ?? '/etc/ssl/deristaku/origin.key',
     cfApiBase: process.env.DERISTAKU_CF_API_BASE ?? 'https://api.cloudflare.com/client/v4',
     vpsIp: process.env.DERISTAKU_VPS_IP ?? '157.15.125.110',
-    defaultZone: process.env.DERISTAKU_DEFAULT_ZONE ?? 'dendikusnandi.my.id',
+    defaultZone: process.env.DERISTAKU_DEFAULT_ZONE ?? '',
     adminPasswordEnv: process.env.DERISTAKU_ADMIN_PASSWORD ?? null,
     cookieSecure: process.env.DERISTAKU_COOKIE_SECURE === '1',
     ...overrides,

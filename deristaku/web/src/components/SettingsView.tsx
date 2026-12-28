@@ -161,17 +161,26 @@ export function SettingsView({ settings, onSettingsChange, onPreviewTheme }: Set
                 Token dipakai untuk membuat record DNS, aturan origin (mengarahkan hostname ke port HTTPS panel) dan mengatur SSL zona secara otomatis.
               </p>
             </div>
-            {settings.cfTokenSet ? (
+            {settings.cfConfigured ? (
               <span className="chip ok">
-                <span className="dot" /> Tersimpan {settings.cfTokenHint}
+                <span className="dot" /> ON · {settings.cfTokenHint}
               </span>
             ) : (
               <span className="chip warn">
-                <span className="dot" /> Belum diatur
+                <span className="dot" /> OFF — belum diatur
               </span>
             )}
           </div>
           <div className="card-body stack" style={{ gap: 14 }}>
+            {!settings.cfConfigured ? (
+              <div className="banner info" role="status">
+                <IconInfo size={16} />
+                <span>
+                  Cloudflare OFF — fitur DNS otomatis, proxy, origin rule, dan SSL zona nonaktif sampai API token diisi dan
+                  diverifikasi di kartu ini. Mapping tetap bisa dibuat lewat nginx lokal.
+                </span>
+              </div>
+            ) : null}
             {tokenError ? (
               <div className="banner error" role="alert">
                 <IconAlert size={16} />
@@ -242,7 +251,13 @@ export function SettingsView({ settings, onSettingsChange, onPreviewTheme }: Set
                   {savingToken ? <span className="spinner" /> : null}
                   {savingToken ? 'Memverifikasi…' : 'Simpan & Verifikasi'}
                 </button>
-                <button type="button" className="btn btn-ghost" onClick={() => void testConnection()} disabled={testing}>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => void testConnection()}
+                  disabled={testing || (!settings.cfConfigured && !token.trim())}
+                  title={!settings.cfConfigured && !token.trim() ? 'Isi API token Cloudflare dulu' : undefined}
+                >
                   {testing ? <span className="spinner" /> : null}
                   Uji koneksi
                 </button>
@@ -322,7 +337,7 @@ export function SettingsView({ settings, onSettingsChange, onPreviewTheme }: Set
                     list="deristaku-zones-settings"
                     value={defaultZone}
                     onChange={(e) => setDefaultZone(e.target.value)}
-                    placeholder="dendikusnandi.my.id"
+                    placeholder="contoh: domainkamu.com"
                     autoCapitalize="none"
                     spellCheck={false}
                     disabled={savingServer}

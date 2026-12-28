@@ -33,7 +33,7 @@ export function validateEntryInput(raw: unknown, existing: Entry[], ignoreId?: s
   const notes = typeof body.notes === 'string' ? body.notes.trim() : '';
 
   if (name.length < 1 || name.length > 60) return { ok: false, error: 'Nama wajib diisi (maksimal 60 karakter).' };
-  if (!ZONE_RE.test(zone)) return { ok: false, error: 'Domain/zone tidak valid. Contoh: dendikusnandi.my.id' };
+  if (!ZONE_RE.test(zone)) return { ok: false, error: 'Domain/zone tidak valid. Contoh: domainkamu.com' };
   if (subdomain === '@') subdomain = '';
   if (subdomain) {
     if (subdomain.includes('.')) {

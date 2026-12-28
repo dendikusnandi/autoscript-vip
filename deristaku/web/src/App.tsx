@@ -239,6 +239,7 @@ export function App() {
           onDelete={(entry) => setDeleteTarget(entry)}
           onSync={(entry) => void syncEntry(entry)}
           onToggle={(entry) => void toggleEntry(entry)}
+          cfEnabled={settings?.cfConfigured ?? false}
         />
       ) : null}
 
@@ -279,7 +280,8 @@ export function App() {
           mode={modal.mode}
           entry={modal.mode === 'edit' ? modal.entry : null}
           initialPort={modal.mode === 'create' ? modal.initialPort : undefined}
-          defaultZone={settings?.defaultZone ?? 'dendikusnandi.my.id'}
+          defaultZone={settings?.defaultZone ?? ''}
+          cfEnabled={settings?.cfConfigured ?? false}
           zones={zones}
           onClose={() => setModal(null)}
           onSubmit={submitEntry}

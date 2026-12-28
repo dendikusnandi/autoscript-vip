@@ -108,29 +108,93 @@ function collectSourceFiles(dir: string): string[] {
   return out;
 }
 
-function portFromText(text: string): number | null {
-  for (const match of text.matchAll(/process\.env\.([A-Z][A-Z0-9_]*)\s*(?:\|\||\?\?)\s*['"]?(\d{2,5})['"]?/g)) {
+function isPortVarName(name: string | undefined): boolean {
+  if (!name) return false;
+  if (name.toLowerCase() === 'port') return true;
+  if (/_port$/i.test(name)) return true;
+  return /[a-z0-9_]Port$/.test(name);
+}
+
+interface PortCandidate {
+  port: number;
+  score: number;
+}
+
+function firstPort(text: string, pattern: RegExp, group = 1, minPort = 1): number | null {
+  for (const match of text.matchAll(pattern)) {
+    const port = validPort(match[group] ?? '');
+    if (port && port >= minPort) return port;
+  }
+  return null;
+}
+
+/** Nilai yang diberikan ke variabel `port`/`PORT`/`serverPort`, langsung atau default env. */
+function assignedPortFor(text: string, name: string): number | null {
+  const id = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = new RegExp(
+    `\\b(?:const|let|var)?\\s*${id}\\s*(?::\\s*[^=\\n;]+)?=\\s*` +
+      `(?:process\\.env(?:\\.\\w+|\\[[^\\]]+\\])\\s*(?:\\|\\||\\?\\?)\\s*|os\\.(?:environ\\.get|getenv)\\([^)]*\\)\\s*(?:or\\s*)?)?` +
+      `['"]?(\\d{2,5})['"]?`,
+    'g',
+  );
+  return firstPort(text, pattern);
+}
+
+function portCandidate(text: string): PortCandidate | null {
+  // 1. Port literal pada pemanggilan listen (port yang benar-benar dipakai app.listen(3005)).
+  const listenLiteral =
+    firstPort(text, /\blisten\s*\(\s*(\d{2,5})\s*(?:,|\))/g) ??
+    firstPort(text, /\blisten\s*\(\s*\{[^}]{0,200}?\bport\s*:\s*(\d{2,5})\b/gi) ??
+    firstPort(
+      text,
+      /\blisten\s*\(\s*(?:process\.env\.\w+|os\.(?:environ\.get|getenv)\([^)]*\))\s*(?:\|\||\?\?)\s*['"]?(\d{2,5})['"]?/g,
+    );
+  if (listenLiteral) return { port: listenLiteral, score: 1 };
+
+  // 2. listen(port) -> resolve nilai variabel port (termasuk const port = 3002 / PORT || 3002).
+  for (const match of text.matchAll(/\blisten\s*\(\s*([A-Za-z_$][\w$]*)\s*(?:,|\))/g)) {
+    const name = match[1] ?? '';
+    if (!isPortVarName(name)) continue;
+    const port = assignedPortFor(text, name);
+    if (port) return { port, score: 2 };
+  }
+
+  // 3. Default env: process.env.PORT || 3000 / process.env.X_PORT ?? 3000.
+  for (const match of text.matchAll(/process\.env\.([A-Za-z_][A-Za-z0-9_]*)\s*(?:\|\||\?\?)\s*['"]?(\d{2,5})['"]?/g)) {
     if (!isPortKey(match[1])) continue;
     const port = validPort(match[2] ?? '');
-    if (port) return port;
+    if (port) return { port, score: 3 };
   }
   for (const match of text.matchAll(
     /os\.(?:environ\.get|getenv)\(\s*['"]([A-Za-z][A-Za-z0-9_]*)['"]\s*(?:,\s*['"]?(\d{2,5})['"]?)?/g,
   )) {
     if (!isPortKey(match[1]) || !match[2]) continue;
     const port = validPort(match[2]);
-    if (port) return port;
+    if (port) return { port, score: 3 };
   }
-  for (const match of text.matchAll(/\.listen\(\s*(?:[^,()]*?\|\|\s*)?(\d{2,5})\b/g)) {
-    const port = validPort(match[1] ?? '');
-    if (port && port >= 1024) return port;
-  }
+
+  // 4. Python: app.run(port=8000), uvicorn.run(..., port=8000), app.set('port', 3000).
+  const pyOrSetPort =
+    firstPort(text, /\bport\s*=\s*(\d{2,5})\b/g) ??
+    firstPort(text, /\.set\(\s*['"]port['"]\s*,\s*(\d{2,5})\b/g);
+  if (pyOrSetPort) return { port: pyOrSetPort, score: 4 };
+
+  // 5. Deklarasi variabel/objek port: const port = 3002, PORT=3002, { port: 3000 }.
   for (const match of text.matchAll(
-    /\b(?:const|let|var)?\s*(PORT|[A-Z][A-Z0-9_]*_PORT)\s*(?::\s*number\s*)?=\s*(\d{2,5})\b/g,
+    /\b([A-Za-z_$][\w$]*)\s*(?::\s*[^=\n;]+)?=\s*(?:process\.env\.\w+\s*(?:\|\||\?\?)\s*|os\.(?:environ\.get|getenv)\([^)]*\)\s*(?:or\s*)?)?['"]?(\d{2,5})['"]?/g,
   )) {
+    if (!isPortVarName(match[1])) continue;
     const port = validPort(match[2] ?? '');
-    if (port) return port;
+    if (port) return { port, score: 5 };
   }
+  const objectPort =
+    firstPort(text, /\b(?:port|PORT)\s*:\s*(\d{2,5})\b/g) ??
+    firstPort(text, /\b(?:const|let|var)?\s*(PORT|[A-Z][A-Z0-9_]*_PORT)\s*=\s*(\d{2,5})\b/g, 2);
+  if (objectPort) return { port: objectPort, score: 5 };
+
+  // 6. URL lokal: http://localhost:3000 / 127.0.0.1:3000 (terakhir, hanya port >= 1024).
+  const urlPort = firstPort(text, /\b(?:localhost|127\.0\.0\.1|0\.0\.0\.0):(\d{2,5})\b/g, 1, 1024);
+  if (urlPort) return { port: urlPort, score: 6 };
   return null;
 }
 
@@ -140,10 +204,10 @@ export function scanPort(
   preferFiles: string[] = [],
 ): { detectedPort: DetectedPort | null; portReferenced: string | null } {
   const envResult = parseEnvPort(dir);
-  let detected = envResult.detected;
+  let detected: DetectedPort | null = null;
+  let detectedScore = 99;
   let referenced = envResult.referenced;
-  if (!detected) detected = parseScriptsPort(scripts, preferFiles);
-  if (detected && !referenced) referenced = detected.source;
+  const scriptResult = parseScriptsPort(scripts, preferFiles);
   const preferred = new Set(preferFiles.map((f) => path.normalize(f)));
   const files = collectSourceFiles(dir);
   if (preferred.size > 0) {
@@ -153,6 +217,8 @@ export function scanPort(
       return pa - pb;
     });
   }
+  let best: { port: number; source: string; score: number } | null = null;
+  let codeUsesEnv = false;
   for (const file of files) {
     let text: string;
     try {
@@ -162,13 +228,37 @@ export function scanPort(
       continue;
     }
     const rel = path.relative(dir, file) || path.basename(file);
+    const usesEnv = PORT_REF_RE.test(text);
+    if (usesEnv) codeUsesEnv = true;
     if (!detected) {
-      const port = portFromText(text);
-      if (port) detected = { port, source: rel };
+      const candidate = portCandidate(text);
+      if (candidate) {
+        if (preferred.has(path.normalize(rel))) {
+          detected = { port: candidate.port, source: rel };
+          detectedScore = candidate.score;
+        } else if (!best || candidate.score < best.score) {
+          best = { port: candidate.port, source: rel, score: candidate.score };
+        }
+      }
     }
-    if (!referenced && PORT_REF_RE.test(text)) referenced = rel;
+    if (!referenced && usesEnv) referenced = rel;
     if (detected && referenced) break;
   }
+  if (!detected && best) {
+    detected = { port: best.port, source: best.source };
+    detectedScore = best.score;
+  }
+  if (!detected && scriptResult) {
+    detected = scriptResult;
+    detectedScore = 3;
+  }
+  // .env PORT dipakai bila kode memang membaca env; port literal di kode (mis. app.listen(3005))
+  // lebih akurat daripada .env yang tidak dibaca kode.
+  if (envResult.detected) {
+    const codeOverridesEnv = detected !== null && detectedScore <= 2 && !codeUsesEnv;
+    if (!codeOverridesEnv) detected = envResult.detected;
+  }
+  if (detected && !referenced) referenced = detected.source;
   return { detectedPort: detected, portReferenced: referenced };
 }
 

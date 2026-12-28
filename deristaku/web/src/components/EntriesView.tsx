@@ -27,6 +27,7 @@ interface EntriesViewProps {
   onDelete: (entry: EntryView) => void;
   onSync: (entry: EntryView) => void;
   onToggle: (entry: EntryView) => void;
+  cfEnabled: boolean;
 }
 
 function formatDate(iso: string): string {
@@ -89,6 +90,7 @@ export function EntriesView({
   onDelete,
   onSync,
   onToggle,
+  cfEnabled,
 }: EntriesViewProps) {
   const toast = useToast();
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -115,8 +117,9 @@ export function EntriesView({
         <div>
           <h1 className="page-title">Mapping Port &amp; Subdomain</h1>
           <p className="page-sub">
-            Setiap mapping menghubungkan satu subdomain ke satu port di VPS. Panel otomatis membuat record DNS di Cloudflare
-            dan konfigurasi reverse proxy nginx.
+            {cfEnabled
+              ? 'Setiap mapping menghubungkan satu subdomain ke satu port di VPS. Panel otomatis membuat record DNS di Cloudflare dan konfigurasi reverse proxy nginx.'
+              : 'Setiap mapping menghubungkan satu subdomain ke satu port di VPS lewat reverse proxy nginx. Record DNS Cloudflare nonaktif sampai API token Cloudflare diisi di Pengaturan.'}
           </p>
         </div>
         <div className="head-actions">
@@ -126,6 +129,16 @@ export function EntriesView({
           </button>
         </div>
       </div>
+
+      {!cfEnabled ? (
+        <div className="banner info" role="status">
+          <IconCloud size={16} />
+          <span>
+            Cloudflare OFF — fitur DNS otomatis, proxy, dan origin rule nonaktif. Isi API token Cloudflare di menu Pengaturan
+            untuk mengaktifkannya; mapping dan nginx di VPS tetap bisa dipakai.
+          </span>
+        </div>
+      ) : null}
 
       <div className="stats">
         <div className="stat">
@@ -297,8 +310,8 @@ export function EntriesView({
                       type="button"
                       className="btn-icon"
                       aria-label={`Sinkronkan ${entry.name}`}
-                      title="Sinkronkan DNS & nginx"
-                      disabled={busy}
+                      title={cfEnabled ? 'Sinkronkan DNS & nginx' : 'Cloudflare OFF — isi API token di Pengaturan untuk sinkron DNS'}
+                      disabled={busy || !cfEnabled}
                       onClick={() => onSync(entry)}
                     >
                       {busy ? <span className="spinner" /> : <IconSync size={17} />}

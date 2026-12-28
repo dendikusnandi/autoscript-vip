@@ -1,10 +1,14 @@
 import type { Pm2AppView } from '../../src/shared/types';
 
 export function inferAppPort(app: Pm2AppView): number | null {
-  const raw = app.config?.env?.PORT?.trim() ?? '';
-  if (/^\d+$/.test(raw)) {
-    const n = Number(raw);
-    if (n >= 1 && n <= 65535) return n;
+  const env = app.config?.env ?? {};
+  for (const key of Object.keys(env)) {
+    if (key.toUpperCase() !== 'PORT' && !key.toUpperCase().endsWith('_PORT')) continue;
+    const raw = env[key]?.trim() ?? '';
+    if (/^\d+$/.test(raw)) {
+      const n = Number(raw);
+      if (n >= 1 && n <= 65535) return n;
+    }
   }
   const args = app.config?.args ?? '';
   const match = args.match(/(?:--port[=\s]+|-p\s+|port[=\s]+)(\d{2,5})/i);

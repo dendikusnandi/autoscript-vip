@@ -65,7 +65,7 @@ VPS_IP="${VPS_IP:-157.15.125.110}"
 PANEL_DOMAIN="${PANEL_DOMAIN:-$(env_existing DERISTAKU_PANEL_DOMAIN DERISTA_PANEL_DOMAIN)}"
 PANEL_DOMAIN="${PANEL_DOMAIN:-deristaku.dendikusnandi.my.id}"
 DEFAULT_ZONE="${DEFAULT_ZONE:-$(env_existing DERISTAKU_DEFAULT_ZONE DERISTA_DEFAULT_ZONE)}"
-DEFAULT_ZONE="${DEFAULT_ZONE:-dendikusnandi.my.id}"
+DEFAULT_ZONE="${DEFAULT_ZONE:-}"
 OLD_CONF_NAME="$(env_existing DERISTAKU_NGINX_CONF_NAME DERISTA_NGINX_CONF_NAME)"
 if [ -n "$OLD_CONF_NAME" ] && [ "$OLD_CONF_NAME" != "$LEGACY_CONF_NAME" ]; then
   NGINX_CONF_NAME="$OLD_CONF_NAME"
@@ -359,9 +359,13 @@ if [ -n "${CLOUDFLARE_API_TOKEN:-}" ]; then
     "http://127.0.0.1:$PANEL_PORT/api/settings" >/dev/null || true
   rm -f "$JAR"
 
+  CF_ZONE="$DEFAULT_ZONE"
+  if [ -z "$CF_ZONE" ]; then
+    CF_ZONE="$(printf '%s' "$PANEL_DOMAIN" | awk -F. '{if (NF>=2) print $(NF-1)"."$NF}')"
+  fi
   echo "    Membuat record DNS panel $PANEL_DOMAIN -> $VPS_IP..."
   ZONE_ID="$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
-    "https://api.cloudflare.com/client/v4/zones?name=$DEFAULT_ZONE" 2>/dev/null \
+    "https://api.cloudflare.com/client/v4/zones?name=$CF_ZONE" 2>/dev/null \
     | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{try{const j=JSON.parse(d);console.log(j.result&&j.result[0]?j.result[0].id:'')}catch{console.log('')}})")"
   if [ -n "$ZONE_ID" ]; then
     EXISTING="$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
@@ -380,7 +384,7 @@ if [ -n "${CLOUDFLARE_API_TOKEN:-}" ]; then
       CF_RESULT="Record DNS $PANEL_DOMAIN sudah ada, tidak diubah."
     fi
   else
-    CF_RESULT="Zone $DEFAULT_ZONE tidak ditemukan di token. Buat manual record A $PANEL_DOMAIN -> $VPS_IP."
+    CF_RESULT="Zone $CF_ZONE tidak ditemukan di token. Buat manual record A $PANEL_DOMAIN -> $VPS_IP."
   fi
 fi
 

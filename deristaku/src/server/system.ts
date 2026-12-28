@@ -284,3 +284,64 @@ export async function checkPort(port: number, host = '127.0.0.1', timeoutMs = 70
     processes: open ? await processesForPort(port) : [],
   };
 }
+
+async function iptables(args: string[], timeout = 4000): Promise<{ ok: boolean; stdout: string }> {
+  try {
+    const { stdout } = await execFileAsync('iptables', args, { timeout });
+    return { ok: true, stdout };
+  } catch {
+    return { ok: false, stdout: '' };
+  }
+}
+
+/**
+ * Buka port aplikasi (TCP + UDP) di firewall iptables agar bisa diakses dari luar
+ * walaupun policy INPUT ketat atau ada DNAT UDP Custom. Best-effort dan hanya
+ * berjalan saat panel dijalankan sebagai root di Linux.
+ */
+export async function ensurePortOpen(port: number): Promise<boolean> {
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
+  if (process.platform !== 'linux' || process.getuid?.() !== 0) return false;
+  const dport = String(port);
+  let changed = false;
+  let open = true;
+  for (const proto of ['tcp', 'udp']) {
+    const check = await iptables(['-C', 'INPUT', '-p', proto, '--dport', dport, '-j', 'ACCEPT']);
+    if (!check.ok) {
+      const add = await iptables(['-I', 'INPUT', '1', '-p', proto, '--dport', dport, '-j', 'ACCEPT']);
+      if (add.ok) changed = true;
+      else open = false;
+    }
+  }
+  const natList = await iptables(['-t', 'nat', '-S', 'PREROUTING']);
+  if (natList.ok && /--dport 1:65535 -j DNAT --to-destination :\d+/.test(natList.stdout)) {
+    let iface = '';
+    try {
+      const { stdout } = await execFileAsync('ip', ['-4', 'route', 'ls', 'default'], { timeout: 3000 });
+      const first = stdout.trim().split(/\s+/);
+      iface = first[first.indexOf('dev') + 1] ?? first[4] ?? '';
+    } catch {
+      iface = '';
+    }
+    if (iface) {
+      const natCheck = await iptables(['-t', 'nat', '-C', 'PREROUTING', '-i', iface, '-p', 'udp', '--dport', dport, '-j', 'RETURN']);
+      if (!natCheck.ok) {
+        const natAdd = await iptables(['-t', 'nat', '-I', 'PREROUTING', '1', '-i', iface, '-p', 'udp', '--dport', dport, '-j', 'RETURN']);
+        if (natAdd.ok) changed = true;
+      }
+    }
+  }
+  if (changed) {
+    try {
+      await execFileAsync('netfilter-persistent', ['save'], { timeout: 8000 });
+    } catch {
+      try {
+        const { stdout } = await execFileAsync('iptables-save', [], { timeout: 5000 });
+        await fs.writeFile('/etc/iptables/rules.v4', stdout);
+      } catch {
+        // persistensi gagal; aturan tetap aktif sampai reboot
+      }
+    }
+  }
+  return open;
+}

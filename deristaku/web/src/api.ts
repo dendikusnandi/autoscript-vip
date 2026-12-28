@@ -10,6 +10,11 @@ import type {
   Pm2AppInput,
   Pm2AppView,
   Pm2ControlAction,
+  Pm2FileContent,
+  Pm2FileEntry,
+  Pm2FileUploadInput,
+  Pm2FileWriteInput,
+  Pm2FileWriteResult,
   Pm2Logs,
   Pm2Overview,
   Pm2StartupState,
@@ -121,6 +126,23 @@ export const api = {
     request<FolderInspect>(
       `/pm2/inspect?path=${encodeURIComponent(path)}${script ? `&script=${encodeURIComponent(script)}` : ''}`,
     ).then((r) => r.data),
+  pm2Files: (path: string) =>
+    request<{ path: string; files: Pm2FileEntry[] }>(`/pm2/files?path=${encodeURIComponent(path)}`).then((r) => r.data),
+  readPm2File: (path: string, file: string) =>
+    request<Pm2FileContent>(`/pm2/file?path=${encodeURIComponent(path)}&file=${encodeURIComponent(file)}`).then(
+      (r) => r.data,
+    ),
+  createPm2File: (input: Pm2FileWriteInput) =>
+    request<Pm2FileWriteResult>('/pm2/file', { method: 'POST', body: input }).then((r) => r.data),
+  updatePm2File: (input: Pm2FileWriteInput) =>
+    request<Pm2FileWriteResult>('/pm2/file', { method: 'PUT', body: input }).then((r) => r.data),
+  deletePm2File: (path: string, file: string) =>
+    request<{ rel: string; detectedPort: number | null }>(
+      `/pm2/file?path=${encodeURIComponent(path)}&file=${encodeURIComponent(file)}`,
+      { method: 'DELETE' },
+    ).then((r) => r.data),
+  uploadPm2File: (input: Pm2FileUploadInput) =>
+    request<Pm2FileWriteResult>('/pm2/upload', { method: 'POST', body: input }).then((r) => r.data),
   pm2InstallDeps: (path: string, script?: string) =>
     request<TerminalJob>('/pm2/install-deps', { method: 'POST', body: { path, script } }).then((r) => r.data),
 

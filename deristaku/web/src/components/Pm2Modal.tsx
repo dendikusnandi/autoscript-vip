@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { FolderInspect, Pm2AppInput, Pm2AppView, TerminalJob } from '../../../src/shared/types';
 import { api, ApiError } from '../api';
+import { Pm2FileManager, Pm2FileUpload } from './Pm2FileTools';
 import { FolderPicker } from './FolderPicker';
 import { IconAlert, IconCheck, IconFolder, IconInfo, IconPackage, IconSearch } from './Icons';
 import { Modal } from './Modal';
@@ -432,9 +433,10 @@ export function Pm2Modal({ mode, app, onClose, onSubmit }: Pm2ModalProps) {
               {mode === 'create' ? (
                 <p className="field-hint">
                   Pilih folder bot dulu. Setelah itu pilih file yang mau dijalankan; argumen, port, dan paket menyesuaikan
-                  file yang dipilih.
+                  file yang dipilih. Bisa juga upload file langsung ke folder ini sebelum memilih file.
                 </p>
               ) : null}
+              <Pm2FileUpload cwd={cwd} onUploaded={(rel) => selectScriptFile(rel)} />
             </div>
 
             {inspectError ? (
@@ -500,6 +502,15 @@ export function Pm2Modal({ mode, app, onClose, onSubmit }: Pm2ModalProps) {
                 ) : null}
               </div>
             ) : null}
+
+            <Pm2FileManager
+              cwd={cwd}
+              selectedScript={script}
+              onPickScript={selectScriptFile}
+              onChanged={() => {
+                if (cwd.trim()) void runInspect(cwd.trim(), 'keep', script.trim() || undefined);
+              }}
+            />
 
             {inspect ? (
               <div className="inspect-card">

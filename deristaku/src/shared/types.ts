@@ -46,6 +46,7 @@ export interface ZoneInfo {
 }
 
 export interface PublicSettings {
+  cfConfigured: boolean;
   cfTokenSet: boolean;
   cfTokenHint: string | null;
   vpsIp: string;
@@ -309,4 +310,42 @@ export interface TerminalJob {
   finishedAt: string | null;
   durationMs: number | null;
   truncated: boolean;
+}
+
+// ---------- File script PM2 (CRUD + upload) ----------
+export type Pm2FileLanguage = 'javascript' | 'typescript' | 'python' | 'json' | 'shell' | 'env' | 'text';
+
+export interface Pm2FileEntry {
+  name: string;
+  size: number;
+  modifiedAt: string;
+}
+
+export interface Pm2FileContent extends Pm2FileEntry {
+  path: string;
+  rel: string;
+  content: string;
+  language: Pm2FileLanguage;
+  detectedPort: number | null;
+}
+
+export interface Pm2FileWriteInput {
+  path: string;
+  file: string;
+  content: string;
+}
+
+export interface Pm2FileUploadInput {
+  path: string;
+  filename: string;
+  contentBase64: string;
+  overwrite?: boolean;
+}
+
+export interface Pm2FileWriteResult {
+  path: string;
+  rel: string;
+  name: string;
+  size: number;
+  detectedPort: number | null;
 }

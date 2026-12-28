@@ -19,8 +19,18 @@ import { validateEntryInput } from './entries-util.js';
 import { inspectFolder, listDirectory } from './fsbrowser.js';
 import { nginxConfPath } from './nginx.js';
 import { Pm2Error, Pm2Service } from './pm2.js';
+import {
+  Pm2FileError,
+  createPm2File,
+  deletePm2File,
+  listPm2Files,
+  readPm2File,
+  updatePm2File,
+  uploadPm2File,
+} from './pm2-files.js';
+import { scanPort } from './project-analysis.js';
 import type { Store } from './store.js';
-import { checkPort, checkSystemTools, installCommandForTool, listListeningPorts } from './system.js';
+import { checkPort, checkSystemTools, ensurePortOpen, installCommandForTool, listListeningPorts } from './system.js';
 import { TerminalService } from './terminal.js';
 
 const SESSION_DAYS = 7;
@@ -78,6 +88,7 @@ export function createApp(opts: AppOptions): express.Express {
   function publicSettings(): PublicSettings {
     const s = store.settings;
     return {
+      cfConfigured: Boolean(s.cfToken),
       cfTokenSet: Boolean(s.cfToken),
       cfTokenHint: s.cfToken ? `••••${s.cfToken.slice(-4)}` : null,
       vpsIp: s.vpsIp,
@@ -323,13 +334,17 @@ export function createApp(opts: AppOptions): express.Express {
         patch.vpsIp = ip;
       }
 
-      if (typeof body.defaultZone === 'string' && body.defaultZone.trim()) {
+      if (typeof body.defaultZone === 'string') {
         const zone = body.defaultZone.trim().toLowerCase().replace(/\.$/, '');
-        if (!DOMAIN_RE.test(zone)) {
-          fail(res, 400, 'Domain default tidak valid.');
-          return;
+        if (!zone) {
+          patch.defaultZone = '';
+        } else {
+          if (!DOMAIN_RE.test(zone)) {
+            fail(res, 400, 'Domain default tidak valid.');
+            return;
+          }
+          patch.defaultZone = zone;
         }
-        patch.defaultZone = zone;
       }
 
       if (body.clearCfToken === true) {
@@ -409,6 +424,7 @@ export function createApp(opts: AppOptions): express.Express {
     wrap(async (req, res) => {
       try {
         const created = await pm2.createApp(req.body);
+        if (created.config) await openAppPorts(created.config.cwd, created.config.script, created.config.env);
         res.status(201).json({ ok: true, data: created });
       } catch (err) {
         handlePm2Error(res, err);
@@ -421,6 +437,7 @@ export function createApp(opts: AppOptions): express.Express {
     wrap(async (req, res) => {
       try {
         const updated = await pm2.updateApp(routeParam(req, 'id'), req.body);
+        if (updated.config) await openAppPorts(updated.config.cwd, updated.config.script, updated.config.env);
         res.json({ ok: true, data: updated });
       } catch (err) {
         handlePm2Error(res, err);
@@ -444,7 +461,11 @@ export function createApp(opts: AppOptions): express.Express {
     '/pm2/apps/:name/:action',
     wrap(async (req, res) => {
       try {
-        const updated = await pm2.controlApp(routeParam(req, 'name'), routeParam(req, 'action'));
+        const action = routeParam(req, 'action');
+        const updated = await pm2.controlApp(routeParam(req, 'name'), action);
+        if ((action === 'start' || action === 'restart' || action === 'reload') && updated.config) {
+          await openAppPorts(updated.config.cwd, updated.config.script, updated.config.env);
+        }
         res.json({ ok: true, data: updated });
       } catch (err) {
         handlePm2Error(res, err);
@@ -528,6 +549,124 @@ export function createApp(opts: AppOptions): express.Express {
         res.json({ ok: true, data: inspectFolder(queryString(req.query.path), browseDefault, script) });
       } catch (err) {
         fail(res, 400, err instanceof Error ? err.message : 'Gagal memeriksa folder.');
+      }
+    }),
+  );
+
+  // ---------- File script PM2 (CRUD + upload) ----------
+  function handlePm2FileError(res: Response, err: unknown): void {
+    if (err instanceof Pm2FileError) {
+      fail(res, err.status, err.message);
+      return;
+    }
+    throw err;
+  }
+
+  async function openAppPorts(cwd: string, script: string, env: Record<string, string> | undefined): Promise<void> {
+    if (config.simulate) return;
+    let port = Number(env?.PORT);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      try {
+        port = scanPort(cwd, {}, [script]).detectedPort?.port ?? NaN;
+      } catch {
+        port = NaN;
+      }
+    }
+    if (Number.isInteger(port) && port >= 1 && port <= 65535) {
+      try {
+        await ensurePortOpen(port);
+      } catch {
+        // pembukaan firewall bersifat best-effort
+      }
+    }
+  }
+
+  authed.get(
+    '/pm2/files',
+    wrap((req, res) => {
+      try {
+        res.json({ ok: true, data: listPm2Files(queryString(req.query.path)) });
+      } catch (err) {
+        handlePm2FileError(res, err);
+      }
+    }),
+  );
+
+  authed.get(
+    '/pm2/file',
+    wrap((req, res) => {
+      try {
+        res.json({ ok: true, data: readPm2File(queryString(req.query.path), queryString(req.query.file)) });
+      } catch (err) {
+        handlePm2FileError(res, err);
+      }
+    }),
+  );
+
+  authed.post(
+    '/pm2/file',
+    wrap((req, res) => {
+      try {
+        const body = (req.body ?? {}) as { path?: unknown; file?: unknown; content?: unknown };
+        const created = createPm2File({
+          path: typeof body.path === 'string' ? body.path : undefined,
+          file: typeof body.file === 'string' ? body.file : undefined,
+          content: typeof body.content === 'string' ? body.content : undefined,
+        });
+        res.status(201).json({ ok: true, data: created });
+      } catch (err) {
+        handlePm2FileError(res, err);
+      }
+    }),
+  );
+
+  authed.put(
+    '/pm2/file',
+    wrap((req, res) => {
+      try {
+        const body = (req.body ?? {}) as { path?: unknown; file?: unknown; content?: unknown };
+        const updated = updatePm2File({
+          path: typeof body.path === 'string' ? body.path : undefined,
+          file: typeof body.file === 'string' ? body.file : undefined,
+          content: typeof body.content === 'string' ? body.content : undefined,
+        });
+        res.json({ ok: true, data: updated });
+      } catch (err) {
+        handlePm2FileError(res, err);
+      }
+    }),
+  );
+
+  authed.delete(
+    '/pm2/file',
+    wrap((req, res) => {
+      try {
+        res.json({ ok: true, data: deletePm2File(queryString(req.query.path), queryString(req.query.file)) });
+      } catch (err) {
+        handlePm2FileError(res, err);
+      }
+    }),
+  );
+
+  authed.post(
+    '/pm2/upload',
+    wrap((req, res) => {
+      try {
+        const body = (req.body ?? {}) as {
+          path?: unknown;
+          filename?: unknown;
+          contentBase64?: unknown;
+          overwrite?: unknown;
+        };
+        const saved = uploadPm2File({
+          path: typeof body.path === 'string' ? body.path : undefined,
+          filename: typeof body.filename === 'string' ? body.filename : undefined,
+          contentBase64: typeof body.contentBase64 === 'string' ? body.contentBase64 : undefined,
+          overwrite: body.overwrite === true,
+        });
+        res.status(201).json({ ok: true, data: saved });
+      } catch (err) {
+        handlePm2FileError(res, err);
       }
     }),
   );

@@ -11,6 +11,7 @@ interface EntryModalProps {
   initialPort?: number;
   defaultZone: string;
   zones: ZoneInfo[];
+  cfEnabled: boolean;
   onClose: () => void;
   onSubmit: (input: EntryInput) => Promise<void>;
 }
@@ -32,7 +33,7 @@ const TTL_OPTIONS = [
 ];
 const CUSTOM_TTL = 'custom';
 
-export function EntryModal({ mode, entry, initialPort, defaultZone, zones, onClose, onSubmit }: EntryModalProps) {
+export function EntryModal({ mode, entry, initialPort, defaultZone, zones, cfEnabled, onClose, onSubmit }: EntryModalProps) {
   const initialTtl = entry ? entry.ttl : 300;
   const initialIsPreset = TTL_OPTIONS.some((o) => o.value === initialTtl);
 
@@ -80,9 +81,10 @@ export function EntryModal({ mode, entry, initialPort, defaultZone, zones, onClo
   const fqdn = cleanSub ? `${cleanSub}.${cleanZone}` : cleanZone;
   const portNum = Number(port);
   const portValid = Number.isInteger(portNum) && portNum >= 1 && portNum <= 65535;
-  const scheme = proxied ? 'https' : 'http';
+  const proxyOn = cfEnabled && proxied;
+  const scheme = proxyOn ? 'https' : 'http';
   const ttlNumber = ttlChoice === CUSTOM_TTL ? Number(customTtl) : Number(ttlChoice);
-  const ttlLabel = proxied
+  const ttlLabel = proxyOn
     ? 'Auto'
     : Number.isInteger(ttlNumber) && ttlNumber > 0
       ? ttlNumber === 1
@@ -109,13 +111,13 @@ export function EntryModal({ mode, entry, initialPort, defaultZone, zones, onClo
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!name.trim()) return setError('Nama mapping wajib diisi.');
-    if (!ZONE_RE.test(cleanZone)) return setError('Domain tidak valid. Contoh: dendikusnandi.my.id');
+    if (!ZONE_RE.test(cleanZone)) return setError('Domain tidak valid. Contoh: domainkamu.com');
     if (cleanSub && !SUBDOMAIN_RE.test(cleanSub)) {
       return setError('Subdomain tidak valid. Gunakan huruf kecil, angka, dan tanda hubung.');
     }
     if (!portValid) return setError('Port harus angka bulat 1 sampai 65535.');
     let ttl = 1;
-    if (!proxied) {
+    if (cfEnabled && !proxied) {
       ttl = ttlNumber;
       if (!Number.isInteger(ttl) || (ttl !== 1 && (ttl < 60 || ttl > 86400))) {
         return setError('TTL mode abu-abu harus Auto (1) atau 60–86400 detik.');
@@ -130,8 +132,8 @@ export function EntryModal({ mode, entry, initialPort, defaultZone, zones, onClo
         zone: cleanZone,
         subdomain: cleanSub,
         port: portNum,
-        proxied,
-        ttl,
+        proxied: cfEnabled ? proxied : (entry?.proxied ?? false),
+        ttl: cfEnabled ? ttl : (entry?.ttl ?? ttl),
         enabled,
         notes: notes.trim(),
       });
@@ -171,6 +173,16 @@ export function EntryModal({ mode, entry, initialPort, defaultZone, zones, onClo
           </div>
         ) : null}
 
+        {!cfEnabled ? (
+          <div className="banner info" role="status">
+            <IconCloud size={16} />
+            <span>
+              Cloudflare OFF — API token belum diatur di Pengaturan, jadi record DNS dan proxy tidak dibuat. Mapping tetap
+              diterapkan ke nginx di VPS.
+            </span>
+          </div>
+        ) : null}
+
         <div className="field">
           <label htmlFor="entry-name">Nama mapping</label>
           <input
@@ -190,23 +202,37 @@ export function EntryModal({ mode, entry, initialPort, defaultZone, zones, onClo
             <label htmlFor="entry-zone">
               <IconGlobe size={14} /> Domain (akun Cloudflare)
             </label>
-            <select
-              id="entry-zone"
-              className="select"
-              value={zone}
-              onChange={(e) => setZone(e.target.value)}
-              disabled={saving || zoneOptions.length <= 1}
-            >
-              {zoneOptions.map((z) => (
-                <option key={z} value={z}>
-                  {z}
-                </option>
-              ))}
-            </select>
+            {zones.length > 0 ? (
+              <select
+                id="entry-zone"
+                className="select"
+                value={zone}
+                onChange={(e) => setZone(e.target.value)}
+                disabled={saving || zoneOptions.length <= 1}
+              >
+                {zoneOptions.map((z) => (
+                  <option key={z} value={z}>
+                    {z}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                id="entry-zone"
+                className="input"
+                value={zone}
+                onChange={(e) => setZone(e.target.value)}
+                placeholder="contoh: domainkamu.com"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                disabled={saving}
+              />
+            )}
             <p className="field-hint">
               {zones.length > 0
                 ? `${zones.length} domain tersedia dari akun Cloudflare yang terhubung.`
-                : 'Token Cloudflare belum diatur — hanya domain default yang tampil. Atur token di Pengaturan untuk memilih semua domain.'}
+                : 'Cloudflare OFF — tulis domain/subdomain langsung. Daftar domain otomatis muncul setelah API token Cloudflare diisi di Pengaturan.'}
             </p>
           </div>
 
@@ -310,8 +336,8 @@ export function EntryModal({ mode, entry, initialPort, defaultZone, zones, onClo
         </div>
 
         <div className="preview-box" aria-label="Pratinjau arah trafik">
-          <span className={`preview-tag ${proxied ? 'is-proxied' : 'is-dns'}`}>
-            {proxied ? 'Proxy ON' : `DNS only · TTL ${ttlLabel}`}
+          <span className={`preview-tag ${proxyOn ? 'is-proxied' : 'is-dns'}`}>
+            {!cfEnabled ? 'Cloudflare OFF · nginx saja' : proxyOn ? 'Proxy ON' : `DNS only · TTL ${ttlLabel}`}
           </span>
           <span className="preview-url">
             {scheme}://{fqdn || 'subdomain.domain'}
@@ -320,32 +346,40 @@ export function EntryModal({ mode, entry, initialPort, defaultZone, zones, onClo
           <span className="preview-target">127.0.0.1:{portValid ? portNum : 'port'}</span>
         </div>
 
-        <div className={`proxy-card ${proxied ? 'is-proxied' : 'is-dns'}`}>
+        <div className={`proxy-card ${proxyOn ? 'is-proxied' : 'is-dns'}`}>
           <div className="proxy-icon">
             <IconCloud size={22} />
           </div>
           <div className="proxy-info">
-            <strong>{proxied ? 'Proxy aktif (awan oranye)' : 'DNS only (awan abu-abu)'}</strong>
+            <strong>
+              {!cfEnabled
+                ? 'Cloudflare OFF (belum diatur)'
+                : proxyOn
+                  ? 'Proxy aktif (awan oranye)'
+                  : 'DNS only (awan abu-abu)'}
+            </strong>
             <p>
-              {proxied
-                ? 'Pointing otomatis: record DNS, HTTPS, dan port origin diatur panel. Tidak perlu setting lain.'
-                : 'Trafik langsung ke IP VPS lewat HTTP. Atur TTL manual di bawah, seperti di Cloudflare.'}
+              {!cfEnabled
+                ? 'Fitur proxy, DNS otomatis, dan origin rule nonaktif sampai API token Cloudflare diisi di menu Pengaturan.'
+                : proxyOn
+                  ? 'Pointing otomatis: record DNS, HTTPS, dan port origin diatur panel. Tidak perlu setting lain.'
+                  : 'Trafik langsung ke IP VPS lewat HTTP. Atur TTL manual di bawah, seperti di Cloudflare.'}
             </p>
           </div>
           <button
             type="button"
             className="switch"
             role="switch"
-            aria-checked={proxied}
+            aria-checked={proxyOn}
             aria-label="Proxy Cloudflare"
-            disabled={saving}
+            disabled={saving || !cfEnabled}
             onClick={() => setProxied((v) => !v)}
           >
             <span className="switch-track" />
           </button>
         </div>
 
-        {!proxied ? (
+        {cfEnabled && !proxyOn ? (
           <div className="field ttl-field">
             <label htmlFor="entry-ttl">TTL (Time to Live)</label>
             <div className="ttl-row">
