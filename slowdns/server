@@ -1,5 +1,5 @@
 [Unit]
-Description=Server SlowDNS
+Description=Server SlowDNS (MTU 512)
 Documentation=https://github.com/dendikusnandi/autoscript-vip
 After=network.target nss-lookup.target
 [Service]
@@ -8,7 +8,7 @@ User=root
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE
 AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE
 NoNewPrivileges=true
-ExecStart=/etc/slowdns/dnstt-server -udp :5300 -mtu 1232 -privkey-file /etc/slowdns/server.key xxxx 127.0.0.1:2210
+ExecStart=/etc/slowdns/dnstt-server -udp :5300 -mtu 512 -privkey-file /etc/slowdns/server.key xxxx 127.0.0.1:2210
 Restart=on-failure
 [Install]
 WantedBy=multi-user.target

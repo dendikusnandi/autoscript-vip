@@ -1,7 +1,7 @@
 [Unit]
 Description=SlowDNS DNS-53 UDP router to dnstt-server instances
-After=network.target server.service slowdns-myid.service
-Wants=server.service slowdns-myid.service
+After=network.target server.service server-hi.service slowdns-myid.service slowdns-myid-hi.service
+Wants=server.service server-hi.service slowdns-myid.service slowdns-myid-hi.service
 
 [Service]
 Type=simple

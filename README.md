@@ -103,7 +103,7 @@ apt update -y && apt install -y wget curl ca-certificates && wget -q https://raw
 - 🌍 **OpenVPN** — TCP, UDP, & WebSocket (`.ovpn` siap unduh di port 81)
 - 🟣 **NoobzVPNs** — TCP & SSL
 - 📡 **UDP Custom & BadVPN** — Support gaming & call
-- 🐢 **SlowDNS (dnstt)** — Tunnel via DNS (`MTU 1232`, dukung EDNS semua tier + query 0x20 untuk HTTP Custom, key tidak berubah saat reinstall)
+- 🐢 **SlowDNS (dnstt)** — Tunnel via DNS (router UDP 53 langsung, tier MTU 512/1232 otomatis sesuai EDNS klien, dukung HTTP Custom TXT, key tidak berubah saat reinstall)
 - 💨 **Speedtest VPS** by Ookla & **Gotop** monitoring resource
 - 📊 **Vnstat** — Monitoring bandwidth
 - 🚦 **Limit IP, Quota, & Speed** — Kontrol pemakaian user
@@ -122,8 +122,12 @@ apt update -y && apt install -y wget curl ca-certificates && wget -q https://raw
 - Pastikan DNS record berikut ada di panel DNS (DNS Only / proxy off):
   - `A` `<domain>` → IP VPS
   - `NS` `dns.<domain>` → `<domain>`
-- Cek log server: `journalctl -u server -n 50 --no-pager`
-- `slowdns/router.py` menerima query UDP 53, memisahkan domain tunnel (tech → 5300, my.id → 5301), menjawab NS/SOA apex, dan menyesuaikan EDNS klien dengan syarat dnstt-server MTU 1232 (minimal 1232, lalu OPT respons dikembalikan sesuai tier klien agar kalibrasi HTTP Custom lolos).
+- Cek log: `journalctl -u slowdns-router -u server -u server-hi -n 50 --no-pager`
+- `slowdns/router.py` bind langsung ke UDP 53 (tanpa NAT REDIRECT, hemat conntrack), memisahkan domain tunnel (tech → 5300/5310, my.id → 5301/5311), menjawab NS/SOA apex, lalu memilih instance dnstt-server sesuai ukuran EDNS klien:
+  - EDNS < 1232 (mis. HTTP Custom di jaringan operator) → instance **MTU 512** agar respons tidak melebihi batas resolver 512 byte.
+  - EDNS ≥ 1232 → instance **MTU 1232** agar lebih cepat.
+- `slowdns/nameserver` menulis `/etc/sysctl.d/99-slowdns.conf` (conntrack 131072, timeout UDP pendek) dan aturan raw NOTRACK untuk trafik loopback router ↔ dnstt-server.
+- Instance: `server` + `server-hi` (domain tech), `slowdns-myid` + `slowdns-myid-hi` (domain my.id).
 - `slowdns/ssh-demux.py` (port 2210) memisahkan koneksi tunnel: byte `0x16` (TLS) ke HAProxy 443 (Dropbear 109), lainnya ke OpenSSH 22.
 - HTTP Custom (SlowDNS): DNS Type **TXT**, DNS Server `8.8.8.8` / `1.1.1.1` / IP VPS, SSH Host `127.0.0.1`, Port `22` atau `443` dengan SSL/TLS on.
 

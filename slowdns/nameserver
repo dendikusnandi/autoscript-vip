@@ -22,6 +22,7 @@ if [[ -z "$DOMAIN_PATH" ]]; then
     exit 1
 fi
 NS_DOMAIN="dns.${DOMAIN_PATH}"
+NS_MYID="dns.id.dendikusnandi.my.id"
 echo "$NS_DOMAIN" >/etc/xray/dns
 
 TMPDIR=$(mktemp -d)
@@ -44,38 +45,77 @@ else
     install -m 644 server.pub /etc/slowdns/server.pub
 fi
 
+# Daftar domain tunnel: "domain port_mtu512 port_mtu1232"
+cat >/etc/slowdns/router-domains.conf <<EOF
+${NS_DOMAIN} 5300 5310
+${NS_MYID} 5301 5311
+EOF
+
 fetch_asset ssh-demux.py /usr/local/sbin/slowdns-ssh-demux.py
 chmod 755 /usr/local/sbin/slowdns-ssh-demux.py
 fetch_asset slowdns-ssh-demux.service /etc/systemd/system/slowdns-ssh-demux.service
 fetch_asset router.py /usr/local/sbin/slowdns-router.py
 chmod 755 /usr/local/sbin/slowdns-router.py
 fetch_asset slowdns-router.service /etc/systemd/system/slowdns-router.service
+
+# Instance MTU 512 (kompatibel resolver/operator yang membatasi respons 512 byte)
+# dan instance MTU 1232 (lebih cepat untuk klien EDNS besar).
 fetch_asset server /etc/systemd/system/server.service
+fetch_asset server-hi /etc/systemd/system/server-hi.service
 sed -i "s/xxxx/${NS_DOMAIN}/g" /etc/systemd/system/server.service
+sed -i "s/xxxx/${NS_DOMAIN}/g" /etc/systemd/system/server-hi.service
+fetch_asset slowdns-myid /etc/systemd/system/slowdns-myid.service
+fetch_asset slowdns-myid-hi /etc/systemd/system/slowdns-myid-hi.service
+
+# Router kini bind langsung ke UDP 53: hapus REDIRECT lama (53 -> 5333).
 IFACE=$(ip -4 route ls default 2>/dev/null | awk '/default/ {print $5; exit}' || true)
 if [ -n "$IFACE" ]; then
-    iptables -t nat -C PREROUTING -i "$IFACE" -p udp --dport 53 -j REDIRECT --to-ports 5333 2>/dev/null ||
-        iptables -t nat -I PREROUTING 1 -i "$IFACE" -p udp --dport 53 -j REDIRECT --to-ports 5333
-    iptables -C INPUT -p udp --dport 53 -j ACCEPT 2>/dev/null || iptables -I INPUT -p udp --dport 53 -j ACCEPT
-    iptables -C INPUT -p udp --dport 5333 -j ACCEPT 2>/dev/null || iptables -I INPUT -p udp --dport 5333 -j ACCEPT
-    command -v netfilter-persistent >/dev/null 2>&1 && netfilter-persistent save >/dev/null 2>&1 || true
-    if [ -f /etc/rc.local ] && ! grep -q "to-ports 5333" /etc/rc.local; then
-        sed -i "/^exit 0/i iptables -t nat -C PREROUTING -i \"\$IFACE\" -p udp --dport 53 -j REDIRECT --to-ports 5333 2>/dev/null || iptables -t nat -I PREROUTING 1 -i \"\$IFACE\" -p udp --dport 53 -j REDIRECT --to-ports 5333" /etc/rc.local
-    fi
+    while iptables -t nat -D PREROUTING -i "$IFACE" -p udp --dport 53 -j REDIRECT --to-ports 5333 2>/dev/null; do :; done
+    # Lewati DNAT UDP Custom (--dport 1:65535 -> udp-custom) agar query DNS tetap ke router.
+    iptables -t nat -C PREROUTING -i "$IFACE" -p udp --dport 53 -j RETURN 2>/dev/null ||
+        iptables -t nat -I PREROUTING 1 -i "$IFACE" -p udp --dport 53 -j RETURN
 fi
+while iptables -t nat -D PREROUTING -p udp --dport 53 -j REDIRECT --to-ports 5333 2>/dev/null; do :; done
+iptables -C INPUT -p udp --dport 53 -j ACCEPT 2>/dev/null || iptables -I INPUT -p udp --dport 53 -j ACCEPT
+iptables -D INPUT -p udp --dport 5333 -j ACCEPT 2>/dev/null || true
+if [ -f /etc/rc.local ]; then
+    sed -i '/to-ports 5333/d' /etc/rc.local
+fi
+
+# Tuning: conntrack longgar + timeout UDP pendek + buffer UDP besar.
+cat >/etc/sysctl.d/99-slowdns.conf <<'EOF'
+# SlowDNS (dnstt) — conntrack & buffer UDP
+net.netfilter.nf_conntrack_max = 131072
+net.netfilter.nf_conntrack_udp_timeout = 10
+net.netfilter.nf_conntrack_udp_timeout_stream = 30
+net.core.rmem_max = 16777216
+net.core.wmem_max = 16777216
+EOF
+modprobe nf_conntrack 2>/dev/null || true
+sysctl --system >/dev/null 2>&1 || true
+
+# Trafik loopback router <-> dnstt-server tidak perlu dilacak conntrack.
+iptables -t raw -C PREROUTING -i lo -p udp -s 127.0.0.1 --sport 5300:5311 -j CT --notrack 2>/dev/null ||
+    iptables -t raw -I PREROUTING 1 -i lo -p udp -s 127.0.0.1 --sport 5300:5311 -j CT --notrack 2>/dev/null || true
+iptables -t raw -C OUTPUT -p udp -d 127.0.0.1 --dport 5300:5311 -j CT --notrack 2>/dev/null ||
+    iptables -t raw -I OUTPUT 1 -p udp -d 127.0.0.1 --dport 5300:5311 -j CT --notrack 2>/dev/null || true
+command -v netfilter-persistent >/dev/null 2>&1 && netfilter-persistent save >/dev/null 2>&1 || true
+
 systemctl daemon-reload
-systemctl enable --now slowdns-ssh-demux.service >/dev/null 2>&1 || true
-systemctl enable --now slowdns-router.service >/dev/null 2>&1 || true
 systemctl disable --now client.service >/dev/null 2>&1 || true
-systemctl enable server.service >/dev/null 2>&1 || true
-systemctl restart server.service
-systemctl restart slowdns-router.service >/dev/null 2>&1 || true
+systemctl enable --now slowdns-ssh-demux.service >/dev/null 2>&1 || true
+systemctl enable server.service server-hi.service slowdns-myid.service slowdns-myid-hi.service >/dev/null 2>&1 || true
+systemctl restart server.service server-hi.service slowdns-myid.service slowdns-myid-hi.service
+systemctl enable slowdns-router.service >/dev/null 2>&1 || true
+systemctl restart slowdns-router.service
 
 PUBKEY=$(cat /etc/slowdns/server.pub)
 echo "SlowDNS NS   : $NS_DOMAIN"
+echo "SlowDNS NS 2 : $NS_MYID"
 echo "Public Key   : $PUBKEY"
 echo "Target SSH   : 127.0.0.1:2210 (demux: SSH 22 / SSH SSL 443)"
-echo "MTU          : 1232"
+echo "Port DNS     : UDP 53 langsung (router -> dnstt-server)"
+echo "MTU          : otomatis (512 untuk klien EDNS kecil/resolver operator, 1232 untuk klien EDNS besar)"
 echo ""
 echo "DNS record di panel DNS (Cloudflare, DNS Only / proxy off):"
 echo "  A   ${DOMAIN_PATH} -> IP VPS"

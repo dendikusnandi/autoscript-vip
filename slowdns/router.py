@@ -1,21 +1,57 @@
 #!/usr/bin/env python3
-"""Route SlowDNS (dnstt) UDP queries to the server instance for their domain.
+"""Router SlowDNS (dnstt) UDP port 53 -> dnstt-server sesuai domain tunnel.
 
-Juga menjawab query NS/SOA untuk domain tunnel secara otoritatif agar resolver
-publik/ISP (mis. DNS 112.215.198.254) mau meneruskan query TXT tunnel.
+Fitur utama:
+- Langsung bind ke UDP 53 (tanpa iptables REDIRECT, jadi hemat conntrack).
+- Dua tier MTU per domain: 512 dan 1232 byte. Klien/resolver yang hanya
+  mengiklankan EDNS 512 (mis. HTTP Custom di jaringan operator) diarahkan ke
+  instance MTU 512 agar respons tidak terpotong; klien dengan EDNS >= 1232
+  diarahkan ke instance MTU 1232 agar lebih cepat.
+- Menjawab query NS/SOA apex domain tunnel secara otoritatif (AA=1) agar
+  resolver ISP mau meneruskan query TXT tunnel.
 """
 import asyncio
+import os
 import socket
 import struct
 
-LISTEN = ("0.0.0.0", 5333)
-UPSTREAMS = (
-    (("dns", "id", "dendikusnandi", "my", "id"), ("127.0.0.1", 5301)),
-    (("dns", "id", "dendikusnandi", "tech"), ("127.0.0.1", 5300)),
-)
-DEFAULT = ("127.0.0.1", 5300)
+LISTEN = ("0.0.0.0", int(os.environ.get("SLOWDNS_LISTEN_PORT", "53")))
+DOMAINS_FILE = os.environ.get("SLOWDNS_DOMAINS_FILE", "/etc/slowdns/router-domains.conf")
+TIER_LOW = 512
+TIER_HIGH = 1232
+EDNS_MAX = 4096
 TIMEOUT = 2.0
 QTYPES = {1: "A", 2: "NS", 5: "CNAME", 6: "SOA", 10: "NULL", 12: "PTR", 15: "MX", 16: "TXT", 28: "AAAA", 33: "SRV", 255: "ANY"}
+
+# (suffix domain, (port rendah, port tinggi))
+BUILTIN_UPSTREAMS = (
+    (("dns", "id", "dendikusnandi", "my", "id"), (5301, 5311)),
+    (("dns", "id", "dendikusnandi", "tech"), (5300, 5310)),
+)
+DEFAULT = (5300, 5310)
+
+
+def load_upstreams():
+    rows = []
+    try:
+        with open(DOMAINS_FILE, encoding="utf-8") as fh:
+            for raw in fh:
+                line = raw.split("#", 1)[0].strip()
+                if not line:
+                    continue
+                parts = line.split()
+                if len(parts) != 3:
+                    continue
+                domain, low, high = parts
+                labels = tuple(domain.lower().rstrip(".").split("."))
+                if labels and low.isdigit() and high.isdigit():
+                    rows.append((labels, (int(low), int(high))))
+    except OSError:
+        pass
+    return tuple(rows) if rows else BUILTIN_UPSTREAMS
+
+
+UPSTREAMS = load_upstreams()
 
 
 def parse_query(data: bytes):
@@ -41,10 +77,11 @@ def parse_query(data: bytes):
 
 
 def pick(labels):
+    """Kembalikan (port_low, port_high) untuk domain pada qname."""
     if labels:
-        for suffix, target in UPSTREAMS:
-            if labels[-len(suffix):] == suffix:
-                return target
+        for suffix, ports in UPSTREAMS:
+            if len(labels) >= len(suffix) and labels[-len(suffix):] == suffix:
+                return ports
     return DEFAULT
 
 
@@ -56,17 +93,29 @@ def enc_name(labels) -> bytes:
     return out + b"\x00"
 
 
-def extract_opt(data: bytes, qend: int) -> bytes:
-    """Ambil record OPT (EDNS0) dari additional query bila ada."""
-    rest = data[qend:]
+def find_opt(data: bytes, start_at: int):
+    """Cari record OPT (EDNS0) mulai dari offset start_at -> (awal, akhir, size) atau None."""
+    rest = data[start_at:]
     idx = rest.find(b"\x00\x00\x29")
     if idx == -1:
-        return b""
-    opt = rest[idx:]
+        return None
+    start = start_at + idx
+    opt = data[start:]
     if len(opt) < 11:
-        return b""
+        return None
     rdlen = int.from_bytes(opt[9:11], "big")
-    return opt[:11 + rdlen] if len(opt) >= 11 + rdlen else b""
+    if len(opt) < 11 + rdlen:
+        return None
+    size = int.from_bytes(opt[3:5], "big")
+    return start, start + 11 + rdlen, size
+
+
+def extract_opt(data: bytes, qend: int) -> bytes:
+    """Ambil record OPT (EDNS0) dari additional query bila ada."""
+    opt = find_opt(data, qend)
+    if opt is None:
+        return b""
+    return data[opt[0]:opt[1]]
 
 
 def synthesize_apex(data: bytes, labels, qtype: int, qend: int):
@@ -90,28 +139,15 @@ def synthesize_apex(data: bytes, labels, qtype: int, qend: int):
     return header + question + answer + opt
 
 
-SERVER_EDNS_MIN = 1232
+def select_tier(client_size: int, client_has_opt: bool):
+    """Pilih tier berdasarkan ukuran EDNS yang diiklankan klien."""
+    if client_has_opt and client_size >= TIER_HIGH:
+        return "high", TIER_HIGH
+    return "low", TIER_LOW
 
 
-def find_opt(data: bytes, start_at: int):
-    """Cari record OPT (EDNS0) mulai dari offset start_at -> (awal, akhir, size) atau None."""
-    rest = data[start_at:]
-    idx = rest.find(b"\x00\x00\x29")
-    if idx == -1:
-        return None
-    start = start_at + idx
-    opt = data[start:]
-    if len(opt) < 11:
-        return None
-    rdlen = int.from_bytes(opt[9:11], "big")
-    if len(opt) < 11 + rdlen:
-        return None
-    size = int.from_bytes(opt[3:5], "big")
-    return start, start + 11 + rdlen, size
-
-
-def prepare_query(data: bytes, qend: int):
-    """Pastikan query membawa EDNS >= 1232 (syarat dnstt-server MTU 1232).
+def prepare_query(data: bytes, qend: int, min_edns: int):
+    """Pastikan query membawa EDNS >= min_edns (syarat dnstt-server sesuai MTU).
 
     Mengembalikan (query_untuk_server, ukuran_edns_klien, edns_klien_ada).
     """
@@ -121,11 +157,11 @@ def prepare_query(data: bytes, qend: int):
     if opt is None:
         arcount = int.from_bytes(data[10:12], "big")
         header = data[:10] + struct.pack(">H", arcount + 1)
-        bare = b"\x00\x00\x29" + struct.pack(">HIH", SERVER_EDNS_MIN, 0, 0)
+        bare = b"\x00\x00\x29" + struct.pack(">HIH", min_edns, 0, 0)
         return header + data[12:] + bare, 0, False
     start, _end, size = opt
-    if size < SERVER_EDNS_MIN:
-        patched = data[:start + 3] + struct.pack(">H", SERVER_EDNS_MIN) + data[start + 5:]
+    if size < min_edns:
+        patched = data[:start + 3] + struct.pack(">H", min_edns) + data[start + 5:]
         return patched, size, True
     return data, size, True
 
@@ -148,7 +184,7 @@ def finish_response(resp: bytes, client_size: int, client_has_opt: bool) -> byte
         return resp
     opt = find_opt_resp(resp)
     if client_has_opt:
-        size = client_size if 512 <= client_size <= 4096 else SERVER_EDNS_MIN
+        size = client_size if 512 <= client_size <= EDNS_MAX else TIER_LOW
         if opt is not None:
             start = opt[0]
             return resp[:start + 3] + struct.pack(">H", size) + resp[start + 5:]
@@ -164,6 +200,12 @@ def finish_response(resp: bytes, client_size: int, client_has_opt: bool) -> byte
     return resp
 
 
+def client_limit(client_size: int, client_has_opt: bool) -> int:
+    if not client_has_opt:
+        return TIER_LOW
+    return min(EDNS_MAX, max(TIER_LOW, client_size))
+
+
 class Router(asyncio.DatagramProtocol):
     def connection_made(self, transport):
         self.transport = transport
@@ -175,14 +217,19 @@ class Router(asyncio.DatagramProtocol):
         loop = asyncio.get_running_loop()
         labels, qtype, qend = parse_query(data)
         qname = ".".join(labels) if labels else "<unparsed>"
-        target = pick(labels)
+        low_port, high_port = pick(labels)
         qt = QTYPES.get(qtype, str(qtype))
         reply = synthesize_apex(data, labels, qtype, qend)
         if reply is not None:
             self.transport.sendto(reply, addr)
             print(f"dns SYNTH in={addr[0]}:{addr[1]} qtype={qt} qname={qname} len={len(reply)}", flush=True)
             return
-        clean, client_size, client_has_opt = prepare_query(data, qend)
+        orig = find_opt(data, qend)
+        orig_size = orig[2] if orig else 0
+        orig_has_opt = orig is not None
+        tier, min_edns = select_tier(orig_size, orig_has_opt)
+        target = ("127.0.0.1", high_port if tier == "high" else low_port)
+        clean, client_size, client_has_opt = prepare_query(data, qend, min_edns)
         up = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         up.setblocking(False)
         try:
@@ -192,16 +239,34 @@ class Router(asyncio.DatagramProtocol):
             resp = finish_response(resp, client_size, client_has_opt)
             self.transport.sendto(resp, addr)
             rcode = resp[3] & 0x0F if len(resp) >= 4 else -1
-            print(f"dns in={addr[0]}:{addr[1]} out=127.0.0.1:{target[1]} qtype={qt} rcode={rcode} len={len(resp)} qname={qname}", flush=True)
+            limit = client_limit(client_size, client_has_opt)
+            warn = " OVERSIZE" if len(resp) > limit else ""
+            print(
+                f"dns in={addr[0]}:{addr[1]} out=127.0.0.1:{target[1]} tier={tier} edns={orig_size} "
+                f"qtype={qt} rcode={rcode} len={len(resp)}{warn} qname={qname}",
+                flush=True,
+            )
         except Exception as e:
-            print(f"dns FAIL in={addr[0]}:{addr[1]} out=127.0.0.1:{target[1]} qtype={qt} err={type(e).__name__} qname={qname}", flush=True)
+            print(
+                f"dns FAIL in={addr[0]}:{addr[1]} out=127.0.0.1:{target[1]} tier={tier} edns={orig_size} "
+                f"qtype={qt} err={type(e).__name__} qname={qname}",
+                flush=True,
+            )
         finally:
             up.close()
 
 
+def bind_socket():
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind(LISTEN)
+    return sock
+
+
 async def main():
     loop = asyncio.get_running_loop()
-    await loop.create_datagram_endpoint(Router, local_addr=LISTEN)
+    sock = bind_socket()
+    await loop.create_datagram_endpoint(Router, sock=sock)
     await asyncio.Future()
 
 

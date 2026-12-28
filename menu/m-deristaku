@@ -51,6 +51,84 @@ panel_url_text() {
     if [ "$hp" = "443" ] || [ "$hp" = "0" ]; then echo "https://$d"; else echo "https://$d:$hp"; fi
 }
 
+# ---------- Buka port aplikasi (TCP + UDP) ----------
+FW_IFACE="$(ip -4 route ls default 2>/dev/null | awk '/default/ {print $5; exit}')"
+fw_udp_custom_active() {
+    iptables -t nat -S PREROUTING 2>/dev/null | grep -qE -- '--dport 1:65535 -j DNAT --to-destination :[0-9]+'
+}
+fw_persist() {
+    if command -v netfilter-persistent >/dev/null 2>&1; then
+        netfilter-persistent save >/dev/null 2>&1 && return 0
+    fi
+    iptables-save >/etc/iptables/rules.v4 2>/dev/null || true
+}
+# Terima: "3005", "4000-4010", "3000:4000", "3005,8080"; hasil: satu spec per baris (a atau a:b)
+norm_port_specs() {
+    local raw tok a b spec out=""
+    raw="${1//,/ }"
+    for tok in $raw; do
+        spec="${tok//-/:}"
+        if [[ ! "$spec" =~ ^[0-9]{1,5}(:[0-9]{1,5})?$ ]]; then return 1; fi
+        a="${spec%%:*}"; b="${spec##*:}"
+        if [ "$a" -lt 1 ] || [ "$a" -gt 65535 ] || [ "$b" -lt 1 ] || [ "$b" -gt 65535 ] || [ "$a" -gt "$b" ]; then
+            return 1
+        fi
+        [ "$a" = "$b" ] && out="${out}${a}"$'\n' || out="${out}${a}:${b}"$'\n'
+    done
+    [ -n "$out" ] || return 1
+    printf '%s' "$out"
+}
+fw_open_specs() {
+    local specs spec
+    specs="$(norm_port_specs "$1")" || return 1
+    while IFS= read -r spec; do
+        [ -n "$spec" ] || continue
+        iptables -C INPUT -p tcp --dport "$spec" -j ACCEPT 2>/dev/null ||
+            iptables -I INPUT 1 -p tcp --dport "$spec" -j ACCEPT
+        iptables -C INPUT -p udp --dport "$spec" -j ACCEPT 2>/dev/null ||
+            iptables -I INPUT 1 -p udp --dport "$spec" -j ACCEPT
+        if [ -n "$FW_IFACE" ] && fw_udp_custom_active; then
+            iptables -t nat -C PREROUTING -i "$FW_IFACE" -p udp --dport "$spec" -j RETURN 2>/dev/null ||
+                iptables -t nat -I PREROUTING 1 -i "$FW_IFACE" -p udp --dport "$spec" -j RETURN
+        fi
+    done <<<"$specs"
+    fw_persist
+    return 0
+}
+fw_close_specs() {
+    local specs spec
+    specs="$(norm_port_specs "$1")" || return 1
+    while IFS= read -r spec; do
+        [ -n "$spec" ] || continue
+        while iptables -C INPUT -p tcp --dport "$spec" -j ACCEPT 2>/dev/null; do
+            iptables -D INPUT -p tcp --dport "$spec" -j ACCEPT
+        done
+        while iptables -C INPUT -p udp --dport "$spec" -j ACCEPT 2>/dev/null; do
+            iptables -D INPUT -p udp --dport "$spec" -j ACCEPT
+        done
+        if [ -n "$FW_IFACE" ]; then
+            while iptables -t nat -C PREROUTING -i "$FW_IFACE" -p udp --dport "$spec" -j RETURN 2>/dev/null; do
+                iptables -t nat -D PREROUTING -i "$FW_IFACE" -p udp --dport "$spec" -j RETURN
+            done
+        fi
+    done <<<"$specs"
+    fw_persist
+    return 0
+}
+range_open_state() {
+    if iptables -C INPUT -p tcp --dport 3000:4000 -j ACCEPT 2>/dev/null &&
+        iptables -C INPUT -p udp --dport 3000:4000 -j ACCEPT 2>/dev/null; then
+        if [ -n "$FW_IFACE" ] && fw_udp_custom_active &&
+            ! iptables -t nat -C PREROUTING -i "$FW_IFACE" -p udp --dport 3000:4000 -j RETURN 2>/dev/null; then
+            echo "Sebagian (UDP terkena UDP Custom)"
+        else
+            echo "Terbuka"
+        fi
+    else
+        echo "Belum dibuka"
+    fi
+}
+
 # ---------- Kotak UI rapi (lebar mengikuti UI_WIDTH) ----------
 UI_W=$((UI_WIDTH - 1))
 ui_top() { printf "  ${C}╭%s╮${NC}\n" "$(_ui_rep '─' "$UI_W")"; }
@@ -135,8 +213,13 @@ install_update() {
         echo -e "  ${C}${BOLD}Instalasi baru${NC}"
         echo -e "  ${GRAY}Panel dipasang di /opt/deristaku, data di /var/lib/deristaku${NC}"
         echo
-        read -r -p "  Subdomain panel [deristaku.dendikusnandi.my.id]: " domain || exit 0
-        domain="$(printf '%s' "${domain:-deristaku.dendikusnandi.my.id}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+        read -r -p "  Subdomain panel (contoh: panel.domainkamu.com): " domain || exit 0
+        domain="$(printf '%s' "$domain" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+        if [ -z "$domain" ]; then
+            echo -e "  ${RED}Subdomain/domain panel wajib diisi.${NC}"
+            pause_menu
+            return
+        fi
         read -r -s -p "  Password admin (min 8 karakter, kosongkan = otomatis): " pass; echo
         if [ -n "$pass" ]; then
             if [ "${#pass}" -lt 8 ]; then
@@ -182,7 +265,9 @@ install_update() {
     local rc=$?
     echo
     if [ "$rc" -eq 0 ]; then
+        fw_open_specs "3000:4000" >/dev/null 2>&1 || true
         echo -e "  ${GREEN}✔ Panel Deristaku berhasil dipasang/diperbarui.${NC}"
+        echo -e "  ${GRAY}Port 3000-4000 (TCP+UDP) sudah dibuka otomatis untuk aplikasi PM2.${NC}"
         echo -e "  ${GRAY}Langkah berikutnya: atur Token Cloudflare di menu [7], lalu atur subdomain di menu [5].${NC}"
     else
         echo -e "  ${RED}✘ Instalasi gagal (kode $rc). Cek: journalctl -u $SERVICE -n 50 --no-pager${NC}"
@@ -371,6 +456,77 @@ menu_logs() {
     done
 }
 
+# ---------- 10. Buka port aplikasi ----------
+port_listening_list() {
+    ss -ltnp 2>/dev/null | awk 'NR == 1 { print; next } { n = split($4, a, ":"); p = a[n]; if (p >= 3000 && p <= 4000) print }'
+}
+
+menu_ports() {
+    local opt spec st color
+    while true; do
+        clear
+        echo
+        st="$(range_open_state)"
+        if [ "$st" = "Terbuka" ]; then color="$GREEN"; else color="$YELLOW"; fi
+        ui_top
+        ui_title "BUKA PORT APLIKASI (PM2 / PANEL)"
+        ui_mid
+        ui_row "Port 3000-4000" "$st" "$color"
+        ui_row "Tangkap UDP Custom" "$(fw_udp_custom_active && echo "Aktif (aturan RETURN dipasang otomatis)" || echo "Tidak aktif")"
+        ui_row "Policy INPUT" "$(iptables -S INPUT | head -1 | awk '{print $2, $3}')"
+        ui_bot
+        echo
+        echo -e "  ${C}[1]${NC} Buka port 3000-4000 (TCP + UDP, sekali jalan)"
+        echo -e "  ${C}[2]${NC} Buka port custom (contoh: 3005 / 4000-4010 / 3005,8080)"
+        echo -e "  ${C}[3]${NC} Tutup port custom"
+        echo -e "  ${C}[4]${NC} Daftar aplikasi yang listen di port 3000-4000"
+        echo -e "  ${C}[0]${NC} Kembali"
+        echo
+        read -p "  Pilih menu [ 0 - 4 ] ❱❱❱ " opt || return 0
+        case "$opt" in
+            1)
+                if fw_open_specs "3000:4000" >/dev/null 2>&1; then
+                    echo -e "  ${GREEN}✔${NC} Port 3000-4000 (TCP+UDP) terbuka dan sudah disimpan."
+                else
+                    echo -e "  ${RED}✘${NC} Gagal membuka port 3000-4000."
+                fi
+                pause_menu
+                ;;
+            2)
+                read -r -p "  Port yang dibuka (mis. 3005 atau 4000-4010): " spec || continue
+                if [ -z "$spec" ]; then continue; fi
+                if fw_open_specs "$spec" >/dev/null 2>&1; then
+                    echo -e "  ${GREEN}✔${NC} Port ${spec} (TCP+UDP) terbuka dan sudah disimpan."
+                else
+                    echo -e "  ${RED}✘${NC} Format port tidak valid. Gunakan angka 1-65535 atau rentang a-b."
+                fi
+                pause_menu
+                ;;
+            3)
+                read -r -p "  Port yang ditutup (mis. 3005 atau 4000-4010): " spec || continue
+                if [ -z "$spec" ]; then continue; fi
+                if fw_close_specs "$spec" >/dev/null 2>&1; then
+                    echo -e "  ${GREEN}✔${NC} Port ${spec} ditutup dari firewall."
+                else
+                    echo -e "  ${RED}✘${NC} Format port tidak valid."
+                fi
+                pause_menu
+                ;;
+            4)
+                clear
+                echo
+                ui_top
+                ui_title "APLIKASI LISTEN PORT 3000-4000"
+                ui_bot
+                port_listening_list | sed 's/^/  /'
+                pause_menu
+                ;;
+            0 | x | X) return 0 ;;
+            *) ;;
+        esac
+    done
+}
+
 back_to_main() {
     clear
     if command -v menu >/dev/null 2>&1; then
@@ -419,6 +575,7 @@ draw_menu() {
     echo -e "  ${C}[7]${NC} Token Cloudflare"
     echo -e "  ${C}[8]${NC} Log Panel"
     echo -e "  ${C}[9]${NC} Cek IP VPS, Port & Layanan"
+    echo -e "  ${C}[10]${NC} Buka Port 3000-4000 / Port Custom"
     echo -e "  ${C}[0]${NC} Kembali ke Menu Utama"
     echo
     echo -e "  ${GRAY}Kelola PM2, port & subdomain aplikasi lewat panel web.${NC}"
@@ -427,7 +584,7 @@ draw_menu() {
 
 while true; do
     draw_menu
-    read -p "  Pilih menu [ 0 - 9 ] ❱❱❱ " opt || exit 0
+    read -p "  Pilih menu [ 0 - 10 ] ❱❱❱ " opt || exit 0
     case "$opt" in
         1) install_update ;;
         2) restart_panel ;;
@@ -438,6 +595,7 @@ while true; do
         7) menu_cf_token ;;
         8) menu_logs ;;
         9) run_config check ;;
+        10) menu_ports ;;
         0 | 00 | x | X) back_to_main ;;
         *) ;;
     esac
