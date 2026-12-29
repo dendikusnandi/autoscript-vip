@@ -402,6 +402,30 @@ function nginx_install() {
     fi
 }
 
+# Pasang paket opsional hanya yang punya kandidat di repo OS aktif,
+# supaya satu paket usang tidak menggagalkan seluruh apt-get install.
+install_optional_packages() {
+    local label="$1"; shift
+    local pkg candidate available=() missing=()
+    for pkg in "$@"; do
+        candidate="$(apt-cache policy "$pkg" 2>/dev/null | awk '/Candidate:/ {print $2; exit}')"
+        if [ -n "$candidate" ] && [ "$candidate" != "(none)" ]; then
+            available+=("$pkg")
+        else
+            missing+=("$pkg")
+        fi
+    done
+    if [ "${#available[@]}" -gt 0 ]; then
+        spin "$label" apt-get install "${APT_ARGS[@]}" --no-install-recommends "${available[@]}" || {
+            print_error "$label gagal (lanjut ke langkah berikutnya)"
+        }
+    fi
+    if [ "${#missing[@]}" -gt 0 ]; then
+        echo -e "  ${YELLOW}Lewati paket tidak tersedia di repo OS: ${missing[*]}${FONT}"
+    fi
+    return 0
+}
+
 # Update and remove packages
 function base_package() {
     ########
@@ -423,14 +447,14 @@ function base_package() {
         unzip zip openssl socat jq cron iptables iptables-persistent \
         netfilter-persistent openvpn easy-rsa git lsof chrony python3 \
         rsyslog net-tools libsqlite3-dev || { print_error "Paket inti gagal dipasang"; exit 1; }
-    spin "Memasang paket pendukung" apt-get install "${APT_ARGS[@]}" --no-install-recommends \
+    install_optional_packages "Memasang paket pendukung" \
         libnss3-dev libnspr4-dev pkg-config libpam0g-dev libcap-ng-dev \
-        libcap-ng-utils libselinux1-dev libcurl4-nss-dev flex bison make \
+        libcap-ng-utils libselinux1-dev libcurl4-openssl-dev flex bison make \
         libnss3-tools libevent-dev bc dos2unix zlib1g-dev libssl-dev sed \
         dirmngr libxml-parser-perl build-essential gcc g++ python3-pip \
         python-is-python3 htop tar ruby p7zip-full util-linux msmtp-mta \
         bsd-mailx gnupg2 lsb-release cmake screen xz-utils dnsutils \
-        bash-completion ntpdate pwgen figlet || true
+        bash-completion ntpdate pwgen figlet
     spin "Membersihkan paket lama" bash -c 'apt-get clean; apt-get autoremove -y; apt-get remove --purge -y exim4 ufw firewalld; true' || true
     print_success "Packet Yang Dibutuhkan"
     
@@ -1048,6 +1072,7 @@ function menu(){
         cp -f "/usr/local/sbin/$file" "/opt/autoxray/menu/$file"
     done
     rm -f /usr/local/sbin/change-color /opt/autoxray/menu/change-color
+    rm -f /usr/local/sbin/m-subdomain /opt/autoxray/menu/m-subdomain
     print_success "Menu Packet"
 }
 

@@ -18,6 +18,21 @@ vps_ip() {
 
 svc_state() { systemctl is-active "$1" 2>/dev/null || echo "inactive"; }
 
+random_ns() {
+    [ -f /etc/xray/random-subdomain.env ] || return 0
+    sed -n 's/^RANDOM_SUBDOMAIN_SLOWDNS=//p' /etc/xray/random-subdomain.env 2>/dev/null | head -n 1
+}
+
+random_zone() {
+    local zone=""
+    [ -f /etc/xray/random-subdomain.env ] && zone="$(sed -n 's/^RANDOM_SUBDOMAIN_ZONE=//p' /etc/xray/random-subdomain.env 2>/dev/null | head -n 1)"
+    echo "${zone:-dendikusnandi.my.id}"
+}
+
+dynamic_domains() {
+    ps -eo args= 2>/dev/null | awk '/\/etc\/slowdns\/dnstt-server/ {for (i = 1; i <= NF; i++) if ($i ~ /^dns\.free-[0-9]+\./) print $i}' | sort -u | wc -l | tr -d ' '
+}
+
 state_kv() {
     local label="$1" unit="$2" state
     state="$(svc_state "$unit")"
@@ -42,15 +57,19 @@ port53_state() {
 
 show_menu() {
     clear
-    local domain ns1 pub p53
+    local domain ns1 pub p53 ns_random dyn_count
     domain="$(cat /etc/xray/domain 2>/dev/null || echo "-")"
     ns1="$(cat /etc/xray/dns 2>/dev/null || echo "$NS_DEFAULT")"
+    ns_random="$(random_ns)"
+    dyn_count="$(dynamic_domains)"
     pub="$(cat "$SD_DIR/server.pub" 2>/dev/null)"
     p53="$(port53_state)"
     ui_header "MENU SLOWDNS" "Tunnel DNS (DNSTT) ke SSH 127.0.0.1:22"
     ui_kv "IP VPS" "$(vps_ip)"
     ui_kv "NS SlowDNS" "$ns1"
     ui_kv "NS Alternatif" "$NS_MYID"
+    [ -n "$ns_random" ] && ui_kv "NS Random" "$ns_random"
+    ui_kv "Domain random aktif" "${dyn_count:-0} domain (otomatis dns.free-XXXXX)"
     ui_kv "Port DNS" "53/udp langsung (router pilih MTU 512 / 1232)"
     ui_sep
     state_kv "Server MTU 512 (tech)" "server"
@@ -70,6 +89,7 @@ show_menu() {
     ui_kv "SSH Host" "127.0.0.1"
     ui_kv "SSH Port" "22 atau 443 (SSL/TLS on)"
     ui_kv "SlowDNS NS" "$ns1"
+    ui_kv "SlowDNS NS Random" "${ns_random:-otomatis (dns.free-XXXXX.$(random_zone))}"
     ui_kv "DNS Server" "$(vps_ip) (atau 8.8.8.8 / 1.1.1.1 / DNS operator)"
     ui_kv "DNS Type" "TXT (SlowDNS hanya dukung TXT)"
     ui_kv "Public Key" "${pub:+$(printf '%.28s...' "$pub")}"
@@ -103,8 +123,10 @@ test_one() {
 }
 
 test_tunnel() {
-    local ns1
+    local ns1 ns_random sample
     ns1="$(cat /etc/xray/dns 2>/dev/null || echo "$NS_DEFAULT")"
+    ns_random="$(random_ns)"
+    sample="dns.free-00001.$(random_zone)"
     clear
     ui_header "TES KONEKSI SLOWDNS" "via router UDP 53 (127.0.0.1:53)"
     if [ ! -x "$SD_CLIENT" ] || [ ! -f "$SD_DIR/server.pub" ]; then
@@ -112,9 +134,14 @@ test_tunnel() {
         ui_pause "Tekan tombol apa saja untuk kembali..."
         return
     fi
-    ui_info "Menguji $ns1 dan $NS_MYID (maks 25 detik masing-masing)..."
+    ui_info "Menguji $ns1, $NS_MYID, dan domain random (maks 25 detik masing-masing)..."
     test_one "$ns1"
-    test_one "$NS_MYID"
+    [ "$NS_MYID" != "$ns1" ] && test_one "$NS_MYID"
+    if [ -n "$ns_random" ] && [ "$ns_random" != "$ns1" ]; then
+        test_one "$ns_random"
+    elif [ "$sample" != "$ns1" ]; then
+        test_one "$sample"
+    fi
     ui_pause "Tekan tombol apa saja untuk kembali..."
 }
 

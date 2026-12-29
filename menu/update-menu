@@ -21,8 +21,8 @@ MENU_FILES=(
     renewss renewssh renewtr renewvless renewws restart restore run sdo speedtest tendang
     trial trialss trialtr trialvless trialws udepe unlock update-menu xp
 )
-# File lama yang tidak dipakai lagi (satu tema warna tetap)
-OBSOLETE=(change-color)
+# File lama yang tidak dipakai lagi (satu tema warna tetap + menu subdomain lama)
+OBSOLETE=(change-color m-subdomain)
 EXTRA_FILES=("media/limit-ip:/usr/local/sbin/limit-ip")
 
 download() {

@@ -124,11 +124,13 @@ apt update -y && apt install -y wget curl ca-certificates && wget -qO setup.sh h
 - Pastikan DNS record berikut ada di panel DNS (DNS Only / proxy off):
   - `A` `<domain>` → IP VPS
   - `NS` `dns.<domain>` → `<domain>`
+- Mode subdomain random `[2]` membuat `A free-XXXXX.dendikusnandi.my.id` (abu-abu, TTL 300) + `NS dns.free-XXXXX.dendikusnandi.my.id` → `free-XXXXX.dendikusnandi.my.id`. Semua NS random itu langsung dilayani router: instance `dnstt-server` khusus domain tersebut dijalankan otomatis saat pertama dipakai (port loopback 5400-5431, idle 10 menit lalu dihentikan). Tidak perlu edit router atau restart service.
 - Cek log: `journalctl -u slowdns-router -u server -u server-hi -n 50 --no-pager`
-- `slowdns/router.py` bind langsung ke UDP 53 (tanpa NAT REDIRECT, hemat conntrack), memisahkan domain tunnel (tech → 5300/5310, my.id → 5301/5311), menjawab NS/SOA apex, lalu memilih instance dnstt-server sesuai ukuran EDNS klien:
+- `slowdns/router.py` bind langsung ke UDP 53 (tanpa NAT REDIRECT, hemat conntrack), memisahkan domain tunnel (tech → 5300/5310, my.id → 5301/5311), menjawab NS/SOA apex (termasuk apex `dns.free-XXXXX`), lalu memilih instance dnstt-server sesuai ukuran EDNS klien:
   - EDNS < 1232 (mis. HTTP Custom di jaringan operator) → instance **MTU 512** agar respons tidak melebihi batas resolver 512 byte.
   - EDNS ≥ 1232 → instance **MTU 1232** agar lebih cepat.
-- `slowdns/nameserver` menulis `/etc/sysctl.d/99-slowdns.conf` (conntrack 131072, timeout UDP pendek) dan aturan raw NOTRACK untuk trafik loopback router ↔ dnstt-server.
+- Menu `[14] SLOWDNS` menampilkan NS utama, NS random (bila ada), jumlah domain random aktif, dan tes koneksi termasuk domain random.
+- `slowdns/nameserver` menulis `/etc/sysctl.d/99-slowdns.conf` (conntrack 131072, timeout UDP pendek) dan aturan raw NOTRACK untuk trafik loopback router ↔ dnstt-server (rentang 5300-5599).
 - Instance: `server` + `server-hi` (domain tech), `slowdns-myid` + `slowdns-myid-hi` (domain my.id).
 - `slowdns/ssh-demux.py` (port 2210) memisahkan koneksi tunnel: byte `0x16` (TLS) ke HAProxy 443 (Dropbear 109), lainnya ke OpenSSH 22.
 - HTTP Custom (SlowDNS): DNS Type **TXT**, DNS Server `8.8.8.8` / `1.1.1.1` / IP VPS, SSH Host `127.0.0.1`, Port `22` atau `443` dengan SSL/TLS on.
