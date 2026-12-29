@@ -128,14 +128,33 @@ function requireString(value: unknown, field: string, maxLen = 1024): string {
   return out;
 }
 
-function resolveDir(raw: unknown): string {
+function resolveDir(raw: unknown, opts?: { create?: boolean }): string {
   const dir = requireString(raw, 'path');
   if (!path.isAbsolute(dir)) throw new Pm2FileError('Folder harus berupa path absolut.');
+  if (dir.split('/').some((part) => part === '..' || part === '.')) {
+    throw new Pm2FileError('Path folder tidak valid.');
+  }
   let stat: fs.Stats;
   try {
     stat = fs.statSync(dir);
   } catch {
-    throw new Pm2FileError('Folder tidak ditemukan.', 404);
+    if (!opts?.create) throw new Pm2FileError('Folder tidak ditemukan.', 404);
+    const clean = dir.replace(/\/+$/, '');
+    if (!clean || clean === '/') throw new Pm2FileError('Path folder tidak valid.');
+    const parent = path.dirname(clean);
+    let parentStat: fs.Stats;
+    try {
+      parentStat = fs.statSync(parent);
+    } catch {
+      throw new Pm2FileError('Folder induk tidak ditemukan.', 404);
+    }
+    if (!parentStat.isDirectory()) throw new Pm2FileError('Folder induk tidak ditemukan.', 404);
+    try {
+      fs.mkdirSync(clean);
+    } catch {
+      throw new Pm2FileError('Gagal membuat folder tujuan.', 500);
+    }
+    stat = fs.statSync(clean);
   }
   if (!stat.isDirectory()) throw new Pm2FileError('Path bukan folder.');
   return fs.realpathSync(dir);
@@ -404,7 +423,7 @@ export function deletePm2File(rawDir: unknown, rawFile: unknown): { rel: string;
 }
 
 export function uploadPm2File(input: Partial<Pm2FileUploadInput>): Pm2FileWriteResult {
-  const dir = resolveDir(input.path);
+  const dir = resolveDir(input.path, { create: true });
   const rawName = requireString(input.filename, 'filename', 240).replace(/\\/g, '/');
   const rel = normalizeRel(rawName);
   const b64Raw = input.contentBase64;

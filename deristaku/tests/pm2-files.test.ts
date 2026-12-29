@@ -377,6 +377,24 @@ describe('Panel file PM2: autentikasi & CRUD', () => {
     });
     assert.equal(uploadTraversal.status, 400);
   });
+
+  it('upload membuat folder tujuan otomatis bila belum ada', async () => {
+    const freshDir = path.join(ctx.dataDir, 'bot-baru');
+    const res = await call<Pm2FileWriteResult>('POST', '/api/pm2/upload', {
+      path: freshDir,
+      filename: 'bot.js',
+      contentBase64: Buffer.from('console.log("new");\n').toString('base64'),
+    });
+    assert.equal(res.status, 201);
+    assert.equal(fs.existsSync(path.join(freshDir, 'bot.js')), true);
+
+    const missingParent = await call('POST', '/api/pm2/upload', {
+      path: path.join(freshDir, 'a', 'b', 'c'),
+      filename: 'x.js',
+      contentBase64: Buffer.from('x').toString('base64'),
+    });
+    assert.ok(missingParent.status === 404 || missingParent.status === 400);
+  });
 });
 
 describe('Pengaturan Cloudflare OFF sampai token diisi', () => {

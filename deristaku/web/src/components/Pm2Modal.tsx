@@ -256,6 +256,19 @@ export function Pm2Modal({ mode, app, onClose, onSubmit }: Pm2ModalProps) {
     else void runInspect(cwd.trim(), 'keep', script.trim() || undefined);
   }
 
+  function ensureUploadFolder(): string | null {
+    const cur = cwd.trim();
+    if (cur) return cur;
+    const base =
+      name
+        .trim()
+        .replace(/[^A-Za-z0-9._-]+/g, '-')
+        .replace(/^[-.]+|[-.]+$/g, '') || 'app';
+    const next = `/root/${base}`;
+    setCwd(next);
+    return next;
+  }
+
   async function submit(e: FormEvent) {
     e.preventDefault();
     setError(null);
@@ -432,11 +445,12 @@ export function Pm2Modal({ mode, app, onClose, onSubmit }: Pm2ModalProps) {
               </div>
               {mode === 'create' ? (
                 <p className="field-hint">
-                  Pilih folder bot dulu. Setelah itu pilih file yang mau dijalankan; argumen, port, dan paket menyesuaikan
-                  file yang dipilih. Bisa juga upload file langsung ke folder ini sebelum memilih file.
+                  Pilih folder bot dulu, atau langsung upload file: kalau folder masih kosong, otomatis dipakai{' '}
+                  <span className="mono">/root/&lt;nama aplikasi&gt;</span> dan foldernya dibuat saat upload. Setelah itu
+                  pilih file yang mau dijalankan; argumen, port, dan paket menyesuaikan file yang dipilih.
                 </p>
               ) : null}
-              <Pm2FileUpload cwd={cwd} onUploaded={(rel) => selectScriptFile(rel)} />
+              <Pm2FileUpload cwd={cwd} resolveCwd={ensureUploadFolder} onUploaded={(rel) => selectScriptFile(rel)} />
             </div>
 
             {inspectError ? (

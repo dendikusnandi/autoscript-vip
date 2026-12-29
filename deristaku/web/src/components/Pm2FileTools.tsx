@@ -36,10 +36,11 @@ function readFileAsBase64(file: File): Promise<string> {
 interface UploadProps {
   cwd: string;
   subdir?: string;
+  resolveCwd?: () => string | null;
   onUploaded: (rel: string, detectedPort: number | null) => void;
 }
 
-export function Pm2FileUpload({ cwd, subdir = '', onUploaded }: UploadProps) {
+export function Pm2FileUpload({ cwd, subdir = '', resolveCwd, onUploaded }: UploadProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const [overwrite, setOverwrite] = useState(false);
@@ -57,7 +58,8 @@ export function Pm2FileUpload({ cwd, subdir = '', onUploaded }: UploadProps) {
 
   async function uploadMany(items: { file: File; rel: string }[]) {
     if (items.length === 0) return;
-    if (!cwd.trim()) {
+    const target = cwd.trim() || (resolveCwd?.() ?? '').trim();
+    if (!target) {
       setMessage({ type: 'error', text: 'Isi/pilih folder tujuan dulu sebelum upload.' });
       return;
     }
@@ -72,7 +74,7 @@ export function Pm2FileUpload({ cwd, subdir = '', onUploaded }: UploadProps) {
         try {
           const contentBase64 = await readFileAsBase64(item.file);
           const saved = await api.uploadPm2File({
-            path: cwd.trim(),
+            path: target,
             filename: joinRel(subdir, item.rel),
             contentBase64,
             overwrite,
@@ -130,7 +132,7 @@ export function Pm2FileUpload({ cwd, subdir = '', onUploaded }: UploadProps) {
         <button
           type="button"
           className="btn btn-ghost"
-          disabled={!cwd.trim() || busy}
+          disabled={busy}
           onClick={() => fileInputRef.current?.click()}
         >
           {busy ? <span className="spinner" /> : null}
@@ -139,7 +141,7 @@ export function Pm2FileUpload({ cwd, subdir = '', onUploaded }: UploadProps) {
         <button
           type="button"
           className="btn btn-ghost"
-          disabled={!cwd.trim() || busy}
+          disabled={busy}
           onClick={() => folderInputRef.current?.click()}
         >
           Upload folder dari perangkat
