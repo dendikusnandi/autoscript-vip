@@ -80,7 +80,7 @@ apt update -y && apt install -y wget curl ca-certificates && wget -q https://raw
 
 > ✅ Di awal, pilih jenis subdomain lalu tunggu proses selesai hingga VPS reboot otomatis:
 > - **`[1] Masukkan subdomain sendiri`** — ketik domain/subdomain yang sudah mengarah ke VPS (contoh: `sg1.domain.com`), sama seperti sebelumnya.
-> - **`[2] Subdomain random`** — otomatis membuat `free-XXXXX.dendikusnandi.my.id` (A abu-abu/DNS only, TTL 5 menit), `dns.free-XXXXX.dendikusnandi.my.id` (SlowDNS), dan mapping `webXXXXX.dendikusnandi.my.id` (Web Deristaku) di panel. Opsi ini butuh Cloudflare API Token dengan izin Edit DNS zona `dendikusnandi.my.id`.
+> - **`[2] Subdomain random`** — tanpa input apa pun (token Cloudflare sudah ditangani server), otomatis membuat `free-XXXXX.dendikusnandi.my.id` (A abu-abu/DNS only, TTL 5 menit), `dns.free-XXXXX.dendikusnandi.my.id` (SlowDNS), `webXXXXX.dendikusnandi.my.id` (Web Deristaku, proxied), dan mapping-nya di panel.
 > ✅ Panel **Deristaku** (menunya juga) otomatis terpasang di akhir `setup.sh` — panel di port `8090`, nginx `2052/2053`, subdomain default `deristaku.<domain>`. Kalau panel sudah pernah terpasang, langkah ini dilewati sehingga data & password lama tetap aman. Setelah instalasi, cukup isi API token Cloudflare lewat menu **[21] DERISTAKU** → `[7] Token Cloudflare` dan ganti password lewat `[6] Password Admin` (atau langsung di panel web).
 > ✅ Setelah instalasi selesai, file sisa pemasangan (`setup.sh`, source panel/skrip sementara) otomatis dihapus dari `/root` supaya VPS tetap bersih.
 > ✅ Engine **`limit-ip`** (service systemd) otomatis aktif untuk limit IP & kuota Xray dan SSH. Nilai `0` atau tanpa file limit = **unlimited**, pelanggaran dicatat di `/root/log-limit.txt` dan tampil di menu Cek Limit.

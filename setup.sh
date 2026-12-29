@@ -118,41 +118,10 @@ fi
 
 RANDOM_SUBDOMAIN_ZONE="dendikusnandi.my.id"
 RANDOM_SUBDOMAIN_STATE="/etc/xray/random-subdomain.env"
-CF_API_BASE="https://api.cloudflare.com/client/v4"
+RANDOM_SUBDOMAIN_API="https://sub.dendikusnandi.my.id/generate"
 
-cf_zone_id() {
-    curl -fsS --connect-timeout 10 -H "Authorization: Bearer $1" \
-        "${CF_API_BASE}/zones?name=$2" 2>/dev/null \
-        | grep -o '"id":"[^"]*"' | head -n1 | cut -d'"' -f4
-}
-
-cf_record_exists() {
-    curl -fsS --connect-timeout 10 -H "Authorization: Bearer $1" \
-        "${CF_API_BASE}/zones/$2/dns_records?name=$3" 2>/dev/null \
-        | grep -q '"result":\[{'
-}
-
-cf_create_record() {
-    curl -fsS --connect-timeout 15 -X POST -H "Authorization: Bearer $1" \
-        -H "Content-Type: application/json" -d "$3" \
-        "${CF_API_BASE}/zones/$2/dns_records" 2>/dev/null \
-        | grep -q '"success":true'
-}
-
-cf_token_active() {
-    curl -fsS --connect-timeout 10 -H "Authorization: Bearer $1" \
-        "${CF_API_BASE}/user/tokens/verify" 2>/dev/null | grep -q '"status":"active"'
-}
-
-cf_token_from_vps() {
-    local token="${CLOUDFLARE_API_TOKEN:-}"
-    if [[ -z "$token" && -f /etc/deristaku/deristaku.env ]]; then
-        token=$(grep -E '^CLOUDFLARE_API_TOKEN=' /etc/deristaku/deristaku.env | tail -n1 | cut -d= -f2-)
-    fi
-    if [[ -z "$token" && -f /var/lib/deristaku/db.json ]]; then
-        token=$(grep -o '"cfToken":"[^"]*"' /var/lib/deristaku/db.json | head -n1 | cut -d'"' -f4)
-    fi
-    printf '%s' "$token"
+json_field() {
+    printf '%s' "$1" | grep -o "\"$2\":\"[^\"]*\"" | head -n1 | cut -d'"' -f4
 }
 
 wait_random_dns() {
@@ -169,64 +138,49 @@ wait_random_dns() {
 }
 
 generate_random_subdomain() {
-    local token zone_id number fqdn ns_fqdn web_fqdn attempt
-    token="${CLOUDFLARE_API_TOKEN:-}"
-    if [[ -z "$token" ]]; then
-        echo -e "${ERROR} Cloudflare API Token tidak tersedia untuk membuat subdomain random."
-        exit 1
-    fi
+    local resp ok err number fqdn ns_fqdn web_fqdn
     if [[ -z "${IP:-}" ]]; then
         echo -e "${ERROR} IP VPS tidak terdeteksi; tidak bisa membuat record A subdomain random."
         exit 1
     fi
-    zone_id=$(cf_zone_id "$token" "$RANDOM_SUBDOMAIN_ZONE")
-    if [[ -z "$zone_id" ]]; then
-        echo -e "${ERROR} Zona ${RANDOM_SUBDOMAIN_ZONE} tidak ditemukan di Cloudflare atau token tidak punya akses DNS."
+
+    echo -e "${OK} Meminta subdomain random 5 digit..."
+    resp=$(curl -sS --connect-timeout 15 --max-time 60 -X POST \
+        -H "Content-Type: application/json" \
+        -d "{\"ip\":\"${IP}\"}" \
+        "$RANDOM_SUBDOMAIN_API" 2>/dev/null) || resp=""
+
+    ok=$(printf '%s' "$resp" | grep -o '"ok":true' | head -n1)
+    if [[ -z "$ok" ]]; then
+        err=$(json_field "$resp" error)
+        echo -e "${ERROR} Gagal membuat subdomain random: ${err:-layanan tidak bisa dihubungi.}"
         exit 1
     fi
 
-    echo -e "${OK} Mencari angka random 5 digit yang masih kosong di Cloudflare..."
-    for attempt in $(seq 1 30); do
-        number=$(printf '%05d' $(( (RANDOM * 32768 + RANDOM) % 99999 + 1 )))
-        fqdn="free-${number}.${RANDOM_SUBDOMAIN_ZONE}"
-        ns_fqdn="dns.free-${number}.${RANDOM_SUBDOMAIN_ZONE}"
-        web_fqdn="web${number}.${RANDOM_SUBDOMAIN_ZONE}"
-        if cf_record_exists "$token" "$zone_id" "$fqdn" \
-            || cf_record_exists "$token" "$zone_id" "$ns_fqdn" \
-            || cf_record_exists "$token" "$zone_id" "$web_fqdn"; then
-            continue
-        fi
-        if ! cf_create_record "$token" "$zone_id" \
-            "{\"type\":\"A\",\"name\":\"${fqdn}\",\"content\":\"${IP}\",\"proxied\":false,\"ttl\":300}"; then
-            echo -e "${ERROR} Gagal membuat record A ${fqdn} di Cloudflare."
-            exit 1
-        fi
-        if ! cf_create_record "$token" "$zone_id" \
-            "{\"type\":\"NS\",\"name\":\"${ns_fqdn}\",\"content\":\"${fqdn}\",\"proxied\":false,\"ttl\":300}" \
-            && ! cf_create_record "$token" "$zone_id" \
-            "{\"type\":\"NS\",\"name\":\"${ns_fqdn}\",\"content\":\"${fqdn}\",\"proxied\":false,\"ttl\":1}"; then
-            echo -e "${ERROR} Gagal membuat record NS SlowDNS ${ns_fqdn} di Cloudflare."
-            exit 1
-        fi
+    number=$(json_field "$resp" number)
+    fqdn=$(json_field "$resp" domain)
+    ns_fqdn=$(json_field "$resp" slowdns)
+    web_fqdn=$(json_field "$resp" web)
+    if [[ -z "$number" || -z "$fqdn" || -z "$ns_fqdn" || -z "$web_fqdn" ]]; then
+        echo -e "${ERROR} Balasan layanan subdomain random tidak lengkap."
+        exit 1
+    fi
 
-        INSTALL_DOMAIN="$fqdn"
-        mkdir -p /etc/xray
-        {
-            echo "RANDOM_SUBDOMAIN_NUMBER=${number}"
-            echo "RANDOM_SUBDOMAIN_ZONE=${RANDOM_SUBDOMAIN_ZONE}"
-            echo "RANDOM_SUBDOMAIN_DOMAIN=${fqdn}"
-            echo "RANDOM_SUBDOMAIN_WEB=web${number}"
-            echo "RANDOM_SUBDOMAIN_SLOWDNS=${ns_fqdn}"
-        } > "$RANDOM_SUBDOMAIN_STATE"
-        chmod 600 "$RANDOM_SUBDOMAIN_STATE"
-        echo -e "${OK} Subdomain random dibuat: ${green}${fqdn}${NC}"
-        echo -e "${OK} DNS: ${fqdn} -> ${IP} (abu-abu/DNS only, TTL 300) | NS ${ns_fqdn} -> ${fqdn}"
-        echo -e "${OK} SlowDNS: ${ns_fqdn} | Web Deristaku: ${web_fqdn} (mapping dibuat setelah panel terpasang)"
-        wait_random_dns "$fqdn" "$IP" || echo -e "${ERROR} Record ${fqdn} belum terlihat di DNS publik; lanjut dan tunggu propagasi TTL 5 menit bila SSL gagal."
-        return 0
-    done
-    echo -e "${ERROR} Tidak menemukan angka 5 digit yang kosong setelah beberapa percobaan."
-    exit 1
+    INSTALL_DOMAIN="$fqdn"
+    mkdir -p /etc/xray
+    {
+        echo "RANDOM_SUBDOMAIN_NUMBER=${number}"
+        echo "RANDOM_SUBDOMAIN_ZONE=${RANDOM_SUBDOMAIN_ZONE}"
+        echo "RANDOM_SUBDOMAIN_DOMAIN=${fqdn}"
+        echo "RANDOM_SUBDOMAIN_WEB=web${number}"
+        echo "RANDOM_SUBDOMAIN_SLOWDNS=${ns_fqdn}"
+    } > "$RANDOM_SUBDOMAIN_STATE"
+    chmod 600 "$RANDOM_SUBDOMAIN_STATE"
+    echo -e "${OK} Subdomain random dibuat: ${green}${fqdn}${NC}"
+    echo -e "${OK} DNS: ${fqdn} -> ${IP} (abu-abu/DNS only, TTL 300) | NS ${ns_fqdn} -> ${fqdn}"
+    echo -e "${OK} SlowDNS: ${ns_fqdn} | Web Deristaku: ${web_fqdn} (mapping dibuat setelah panel terpasang)"
+    wait_random_dns "$fqdn" "$IP" || echo -e "${ERROR} Record ${fqdn} belum terlihat di DNS publik; lanjut dan tunggu propagasi TTL 5 menit bila SSL gagal."
+    return 0
 }
 
 echo ""
@@ -251,25 +205,6 @@ done
 
 INSTALL_DOMAIN=""
 if [[ "$DOMAIN_MODE" == "random" ]]; then
-    CF_TOKEN="$(cf_token_from_vps)"
-    if ! cf_token_active "$CF_TOKEN"; then
-        echo -e " Subdomain random butuh Cloudflare API Token dengan izin Edit DNS zona ${green}${RANDOM_SUBDOMAIN_ZONE}${NC}."
-        echo -e " Buat di https://dash.cloudflare.com/profile/api-tokens (template Edit zone DNS)."
-        while true; do
-            if ! read -rsp " Masukkan Cloudflare API Token: " CF_TOKEN; then
-                echo
-                echo -e "${ERROR} Input token dibatalkan."
-                exit 1
-            fi
-            echo
-            CF_TOKEN=$(printf '%s' "$CF_TOKEN" | tr -d '[:space:]')
-            if [[ -n "$CF_TOKEN" ]] && cf_token_active "$CF_TOKEN"; then
-                break
-            fi
-            echo -e "${ERROR} Token Cloudflare tidak valid atau tidak aktif. Coba lagi."
-        done
-    fi
-    export CLOUDFLARE_API_TOKEN="$CF_TOKEN"
     generate_random_subdomain
 else
     echo -e "${YELLOW}----------------------------------------------------------${NC}"
