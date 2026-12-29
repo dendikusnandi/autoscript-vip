@@ -80,6 +80,7 @@ show_menu() {
     ui_item 3 "Log SlowDNS (server + router)"
     ui_item 4 "Tampilkan kunci publik penuh"
     ui_item 5 "Perbarui kunci (klien WAJIB ganti key)"
+    ui_item 6 "Generate subdomain SlowDNS (dns.free-XXXXX)"
     ui_item 0 "Kembali ke Menu Utama"
     ui_footer "Dendi Kusnandi · 083193730628"
 }
@@ -153,7 +154,7 @@ show_logs() {
 
 while true; do
     show_menu
-    ui_prompt "Pilih menu [0-5]" opt
+    ui_prompt "Pilih menu [0-6]" opt
     case "$opt" in
         1)
             clear
@@ -163,6 +164,7 @@ while true; do
         3) show_logs ;;
         4) show_pubkey ;;
         5) renew_key ;;
+        6) clear; m-subdomain ;;
         0) clear; exec menu ;;
         x | X) clear; exit 0 ;;
         *) ;;

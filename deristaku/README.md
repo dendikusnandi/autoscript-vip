@@ -19,6 +19,11 @@ Panel web untuk VPS: kelola mapping **subdomain → port** (misalnya bot Telegra
 - Kartu **Paket & Tools Server**: cek otomatis Node.js, npm, PM2, Git, Python 3, pip3, Bun, nginx, curl, apt-get, systemd — tool yang belum ada bisa dipasang sekali klik.
 - Halaman **Port & Status**: daftar port yang listen di VPS (`ss -ltn`) dan cek koneksi ke `127.0.0.1:port`.
 - Halaman **Pengaturan**: token Cloudflare, IP VPS, domain default, ganti password.
+- Halaman **Subdomain** (dan menu terminal **Subdomain** / `m-subdomain`):
+  - **Generate random 5 digit** (domain bawaan `dendikusnandi.my.id`): otomatis membuat `free-XXXXX.dendikusnandi.my.id` (record A abu-abu/DNS only, TTL 5 menit), `dns.free-XXXXX.dendikusnandi.my.id` (record NS + instance SlowDNS dnstt di port 5320+/5420+ dan entri `router-domains.conf`), serta `webXXXXX.dendikusnandi.my.id` (A proxied + origin rule + server nginx statis).
+  - **Subdomain sendiri**: cukup input nama, hanya record A abu-abu TTL 5 menit tanpa SlowDNS dan Web Deristaku.
+  - Daftar subdomain + hapus (membersihkan record DNS, SlowDNS, folder web, dan nginx).
+  - **Web Deristaku**: upload file (atau folder) dari perangkat ke situs `webXXXXX` (maks 5 MB/file, 12 MB sekali upload, 200 file), lihat daftar file, dan hapus file. File `index.html` tampil di alamat utama.
 - Mode simulasi otomatis saat tidak berjalan di VPS (nginx tidak ditulis, PM2 memakai simulasi in-memory; terminal dan cek tools tetap nyata).
 
 ## Menjalankan lokal

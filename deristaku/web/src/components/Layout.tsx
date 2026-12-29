@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
-import { IconGrid, IconLogout, IconPlug, IconServer, IconSliders, IconTerminal, LogoMark } from './Icons';
+import { IconGlobe, IconGrid, IconLogout, IconPlug, IconServer, IconSliders, IconTerminal, LogoMark } from './Icons';
 
-export type Page = 'mapping' | 'pm2' | 'terminal' | 'ports' | 'settings';
+export type Page = 'mapping' | 'subdomain' | 'pm2' | 'terminal' | 'ports' | 'settings';
 
 interface LayoutProps {
   page: Page;
@@ -16,6 +16,7 @@ interface LayoutProps {
 export function Layout({ page, onNavigate, entryCount, activeCount, simulate, onLogout, children }: LayoutProps) {
   const items: { key: Page; label: string; icon: ReactNode; badge?: number }[] = [
     { key: 'mapping', label: 'Mapping', icon: <IconGrid size={18} />, badge: entryCount },
+    { key: 'subdomain', label: 'Subdomain', icon: <IconGlobe size={18} /> },
     { key: 'pm2', label: 'PM2 Apps', icon: <IconServer size={18} /> },
     { key: 'terminal', label: 'Terminal', icon: <IconTerminal size={18} /> },
     { key: 'ports', label: 'Port & Status', icon: <IconPlug size={18} /> },

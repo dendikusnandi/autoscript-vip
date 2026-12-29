@@ -576,6 +576,7 @@ draw_menu() {
     echo -e "  ${C}[8]${NC} Log Panel"
     echo -e "  ${C}[9]${NC} Cek IP VPS, Port & Layanan"
     echo -e "  ${C}[10]${NC} Buka Port 3000-4000 / Port Custom"
+    echo -e "  ${C}[11]${NC} Generate Subdomain (Random / Sendiri)"
     echo -e "  ${C}[0]${NC} Kembali ke Menu Utama"
     echo
     echo -e "  ${GRAY}Kelola PM2, port & subdomain aplikasi lewat panel web.${NC}"
@@ -584,7 +585,7 @@ draw_menu() {
 
 while true; do
     draw_menu
-    read -p "  Pilih menu [ 0 - 10 ] ❱❱❱ " opt || exit 0
+    read -p "  Pilih menu [ 0 - 11 ] ❱❱❱ " opt || exit 0
     case "$opt" in
         1) install_update ;;
         2) restart_panel ;;
@@ -596,6 +597,7 @@ while true; do
         8) menu_logs ;;
         9) run_config check ;;
         10) menu_ports ;;
+        11) clear; m-subdomain ;;
         0 | 00 | x | X) back_to_main ;;
         *) ;;
     esac

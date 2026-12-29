@@ -21,6 +21,20 @@ export interface Config {
   defaultZone: string;
   adminPasswordEnv: string | null;
   cookieSecure: boolean;
+  webConfName: string;
+  webRoot: string;
+  subdomainZone: string;
+  maxRandomSubdomains: number;
+  slowdnsDir: string;
+  slowdnsDomainsFile: string;
+  slowdnsSystemdDir: string;
+}
+
+function parsePositiveInt(value: string | undefined, fallback: number): number {
+  if (value === undefined || value.trim() === '') return fallback;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1) return fallback;
+  return n;
 }
 
 function parsePort(value: string | undefined, fallback: number): number {
@@ -58,6 +72,13 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     defaultZone: process.env.DERISTAKU_DEFAULT_ZONE ?? '',
     adminPasswordEnv: process.env.DERISTAKU_ADMIN_PASSWORD ?? null,
     cookieSecure: process.env.DERISTAKU_COOKIE_SECURE === '1',
+    webConfName: process.env.DERISTAKU_WEB_CONF_NAME ?? 'deristaku-web.conf',
+    webRoot: process.env.DERISTAKU_WEB_ROOT ?? '/var/www/deristaku-web',
+    subdomainZone: (process.env.DERISTAKU_SUBDOMAIN_ZONE ?? 'dendikusnandi.my.id').trim().toLowerCase(),
+    maxRandomSubdomains: parsePositiveInt(process.env.DERISTAKU_MAX_RANDOM_SUBDOMAINS, 15),
+    slowdnsDir: process.env.DERISTAKU_SLOWDNS_DIR ?? '/etc/slowdns',
+    slowdnsDomainsFile: process.env.DERISTAKU_SLOWDNS_DOMAINS_FILE ?? '/etc/slowdns/router-domains.conf',
+    slowdnsSystemdDir: process.env.DERISTAKU_SYSTEMD_DIR ?? '/etc/systemd/system',
     ...overrides,
   };
 }

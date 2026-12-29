@@ -1,0 +1,131 @@
+#!/bin/bash
+# Menu generate subdomain (Cloudflare) — random 5 digit (free-XXXXX + SlowDNS + Web Deristaku) atau subdomain sendiri.
+for _ui in /usr/local/sbin/ui /opt/autoxray/menu/ui "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")/ui"; do
+    [ -f "$_ui" ] && { . "$_ui"; break; }
+done
+type ui_header >/dev/null 2>&1 || { echo "Pustaka UI (ui) belum terpasang. Jalankan Update Menu."; exit 1; }
+
+SUBDOMAIN_CLI="${SUBDOMAIN_CLI:-/opt/deristaku/deploy/subdomain.mjs}"
+ZONE="${DERISTAKU_SUBDOMAIN_ZONE:-dendikusnandi.my.id}"
+
+run_cli() {
+    if ! command -v node >/dev/null 2>&1; then
+        ui_err "Node.js belum terpasang. Pasang ulang panel Deristaku lewat menu Deristaku Panel."
+        ui_pause "Tekan tombol apa saja untuk kembali..."
+        return 1
+    fi
+    if [ ! -f "$SUBDOMAIN_CLI" ]; then
+        ui_err "Script subdomain tidak ditemukan di $SUBDOMAIN_CLI. Pasang ulang panel Deristaku lewat menu [21]."
+        ui_pause "Tekan tombol apa saja untuk kembali..."
+        return 1
+    fi
+    node "$SUBDOMAIN_CLI" "$@"
+    return $?
+}
+
+gen_random() {
+    clear
+    ui_header "GENERATE SUBDOMAIN RANDOM" "free-XXXXX + SlowDNS + Web Deristaku"
+    ui_kv "Domain" "$ZONE"
+    ui_kv "Record utama" "free-XXXXX.$ZONE (A abu-abu, TTL 5 menit)"
+    ui_kv "SlowDNS" "dns.free-XXXXX.$ZONE (NS -> free-XXXXX.$ZONE)"
+    ui_kv "Web Deristaku" "webXXXXX.$ZONE"
+    ui_sep
+    ui_warn "Angka 5 digit dipilih otomatis dan tidak bisa diganti. Pastikan token Cloudflare & IP VPS sudah diatur di panel."
+    echo
+    read -r -p "  Lanjut generate? [y/N]: " confirm || return 1
+    case "$confirm" in
+        y | Y)
+            echo
+            run_cli random
+            ui_pause "Tekan tombol apa saja untuk kembali..."
+            ;;
+        *) ;;
+    esac
+}
+
+gen_custom() {
+    clear
+    ui_header "SUBDOMAIN SENDIRI" "hanya record A abu-abu TTL 5 menit (tanpa SlowDNS & Web)"
+    ui_kv "Domain" "$ZONE"
+    ui_sep
+    local label
+    read -r -p "  Nama subdomain (contoh: vpnku): " label || return 1
+    label="${label#"${label%%[![:space:]]*}"}"
+    label="${label%"${label##*[![:space:]]}"}"
+    if [ -z "$label" ]; then
+        ui_err "Nama subdomain kosong."
+        ui_pause "Tekan tombol apa saja untuk kembali..."
+        return 1
+    fi
+    case "$label" in
+        *.*"$ZONE") ;;
+        *) label="$label.$ZONE" ;;
+    esac
+    ui_kv "Subdomain" "$label"
+    echo
+    read -r -p "  Buat subdomain ini? [y/N]: " confirm || return 1
+    case "$confirm" in
+        y | Y)
+            echo
+            run_cli custom "$label"
+            ui_pause "Tekan tombol apa saja untuk kembali..."
+            ;;
+        *) ;;
+    esac
+}
+
+list_subs() {
+    clear
+    ui_header "DAFTAR SUBDOMAIN" "dikelola lewat Cloudflare $ZONE"
+    echo
+    run_cli list
+    ui_pause "Tekan tombol apa saja untuk kembali..."
+}
+
+delete_sub() {
+    clear
+    ui_header "HAPUS SUBDOMAIN" "record DNS + SlowDNS + Web ikut dibersihkan"
+    echo
+    run_cli list
+    echo
+    local target
+    read -r -p "  Masukkan angka/fqdn/ID yang dihapus (kosong = batal): " target || return 1
+    if [ -z "$target" ]; then
+        return 0
+    fi
+    echo
+    read -r -p "  Yakin hapus $target? [y/N]: " confirm || return 1
+    case "$confirm" in
+        y | Y)
+            run_cli delete "$target"
+            ui_pause "Tekan tombol apa saja untuk kembali..."
+            ;;
+        *) ;;
+    esac
+}
+
+while true; do
+    clear
+    ui_header "MENU SUBDOMAIN" "Cloudflare $ZONE"
+    ui_kv "Zona" "$ZONE"
+    ui_kv "Random" "free-XXXXX + dns.free-XXXXX + webXXXXX"
+    ui_kv "Sendiri" "input nama subdomain (hanya record A)"
+    ui_sep
+    ui_row "[1] Generate random (free-XXXXX + SlowDNS + Web)"
+    ui_row "[2] Subdomain sendiri (input nama)"
+    ui_row "[3] Lihat daftar subdomain"
+    ui_row "[4] Hapus subdomain"
+    ui_row "[0] Kembali"
+    ui_sep
+    ui_prompt "Pilih menu [0-4]" opt
+    case "$opt" in
+        1) gen_random ;;
+        2) gen_custom ;;
+        3) list_subs ;;
+        4) delete_sub ;;
+        0) clear; exec menu ;;
+        x | X) clear; exit 0 ;;
+        *) ;;
+    esac
+done
