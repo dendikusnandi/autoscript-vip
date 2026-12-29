@@ -285,7 +285,7 @@ export function SubdomainView() {
 
       <div className="stack">
         <section className="card">
-          <div className="card-head">
+          <div className="card-head subdomain-card-head">
             <div>
               <h2 className="card-title">Generate random 5 digit</h2>
               <p className="card-desc">

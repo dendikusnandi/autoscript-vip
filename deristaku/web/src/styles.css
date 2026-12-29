@@ -3313,6 +3313,21 @@ button.chip:disabled {
 }
 
 /* Subdomain & Web Deristaku */
+.subdomain-card-head {
+  flex-wrap: wrap;
+}
+
+.subdomain-card-head > div {
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+@media (max-width: 560px) {
+  .subdomain-card-head .btn {
+    flex: 1 1 100%;
+  }
+}
+
 .subdomain-input-row {
   display: flex;
   flex-wrap: wrap;
