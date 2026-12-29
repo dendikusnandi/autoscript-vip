@@ -1,30 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import type {
-  AuthState,
-  CreateSubdomainInput,
-  EntryView,
-  FolderInspect,
-  PublicSettings,
-  SubdomainKind,
-  ZoneInfo,
-} from '../shared/types.js';
-import type { SlowdnsManager } from './slowdns.js';
-import {
-  SubdomainError,
-  createCustomSubdomain,
-  createRandomSubdomain,
-  listSubdomainData,
-  removeSubdomain,
-  type SubdomainDeps,
-} from './subdomains.js';
-import {
-  WebSiteError,
-  deleteWebFile,
-  uploadWebFiles,
-  webSiteView,
-} from './web-sites.js';
+import type { AuthState, EntryView, FolderInspect, PublicSettings, ZoneInfo } from '../shared/types.js';
 import { contrastRatio, formatRatio, MIN_TEXT_CONTRAST, parseTheme, type ThemeColors } from '../shared/theme.js';
 import {
   clearSessionCookie,
@@ -86,22 +63,17 @@ export interface AppOptions {
   store: Store;
   config: Config;
   cfFactory?: (token: string) => CfClient;
-  slowdns?: SlowdnsManager;
 }
 
 export function createApp(opts: AppOptions): express.Express {
   const { store, config } = opts;
   const deps: ServiceDeps = { store, config, ...(opts.cfFactory ? { cfFactory: opts.cfFactory } : {}) };
-  const subdomainDeps: SubdomainDeps = {
-    ...deps,
-    ...(opts.slowdns ? { slowdns: opts.slowdns } : {}),
-  };
   const app = express();
   app.disable('x-powered-by');
   const smallJson = express.json({ limit: '256kb' });
-  const uploadJson = express.json({ limit: '20mb' });
+  const uploadJson = express.json({ limit: '4mb' });
   app.use((req, res, next) => {
-    if (req.method === 'POST' && /^\/api\/web-sites\/[^/]+\/upload\/?$/.test(req.path)) {
+    if (req.method === 'POST' && /^\/api\/pm2\/upload\/?$/.test(req.path)) {
       uploadJson(req, res, next);
       return;
     }
@@ -208,18 +180,6 @@ export function createApp(opts: AppOptions): express.Express {
   function handlePm2Error(res: Response, err: unknown): void {
     if (err instanceof Pm2Error) {
       fail(res, err.status, err.message);
-      return;
-    }
-    throw err;
-  }
-
-  function handleSubdomainError(res: Response, err: unknown): void {
-    if (err instanceof SubdomainError || err instanceof WebSiteError) {
-      fail(res, err.status, err.message);
-      return;
-    }
-    if (err instanceof CloudflareError) {
-      fail(res, 400, err.message);
       return;
     }
     throw err;
@@ -779,100 +739,6 @@ export function createApp(opts: AppOptions): express.Express {
     }),
   );
 
-  // ---------- Subdomain & Web Deristaku ----------
-  authed.get(
-    '/subdomains',
-    wrap((_req, res) => {
-      res.json({ ok: true, data: listSubdomainData(subdomainDeps) });
-    }),
-  );
-
-  authed.post(
-    '/subdomains',
-    wrap(async (req, res) => {
-      const body = (req.body ?? {}) as Partial<CreateSubdomainInput>;
-      const kind: SubdomainKind | null = body.kind === 'random' || body.kind === 'custom' ? body.kind : null;
-      if (!kind) {
-        fail(res, 400, 'Jenis subdomain harus "random" atau "custom".');
-        return;
-      }
-      try {
-        const result =
-          kind === 'random'
-            ? await createRandomSubdomain(subdomainDeps)
-            : await createCustomSubdomain(subdomainDeps, typeof body.label === 'string' ? body.label : '');
-        res.status(201).json({ ok: true, data: result, ...(result.warnings.length ? { warnings: result.warnings } : {}) });
-      } catch (err) {
-        handleSubdomainError(res, err);
-      }
-    }),
-  );
-
-  authed.delete(
-    '/subdomains/:id',
-    wrap(async (req, res) => {
-      try {
-        const result = await removeSubdomain(subdomainDeps, routeParam(req, 'id'));
-        res.json({ ok: true, data: result, ...(result.warnings.length ? { warnings: result.warnings } : {}) });
-      } catch (err) {
-        handleSubdomainError(res, err);
-      }
-    }),
-  );
-
-  authed.get(
-    '/web-sites/:id/files',
-    wrap((req, res) => {
-      const site = store.getWebSite(routeParam(req, 'id'));
-      if (!site) {
-        fail(res, 404, 'Situs web tidak ditemukan.');
-        return;
-      }
-      res.json({ ok: true, data: webSiteView(config, site) });
-    }),
-  );
-
-  authed.post(
-    '/web-sites/:id/upload',
-    wrap((req, res) => {
-      const site = store.getWebSite(routeParam(req, 'id'));
-      if (!site) {
-        fail(res, 404, 'Situs web tidak ditemukan.');
-        return;
-      }
-      const files = Array.isArray(req.body?.files) ? req.body.files : null;
-      if (!files) {
-        fail(res, 400, 'Data upload tidak valid. Pilih file dari perangkat lalu coba lagi.');
-        return;
-      }
-      try {
-        const result = uploadWebFiles(config, site, files);
-        store.touchWebSite(site.id);
-        res.json({ ok: true, data: result });
-      } catch (err) {
-        handleSubdomainError(res, err);
-      }
-    }),
-  );
-
-  authed.delete(
-    '/web-sites/:id/files',
-    wrap((req, res) => {
-      const site = store.getWebSite(routeParam(req, 'id'));
-      if (!site) {
-        fail(res, 404, 'Situs web tidak ditemukan.');
-        return;
-      }
-      try {
-        deleteWebFile(config, site, queryString(req.query.path));
-        store.touchWebSite(site.id);
-        res.json({ ok: true, data: webSiteView(config, site) });
-      } catch (err) {
-        handleSubdomainError(res, err);
-      }
-    }),
-  );
-
   // ---------- Terminal ----------
   authed.post(
     '/terminal/run',
@@ -935,17 +801,8 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
-    if (res.headersSent) return;
-    if ((err as { type?: string })?.type === 'entity.too.large') {
-      fail(res, 413, 'Ukuran upload terlalu besar (maksimal 12 MB sekali upload).');
-      return;
-    }
-    if ((err as { type?: string })?.type === 'entity.parse.failed') {
-      fail(res, 400, 'Format data request tidak valid.');
-      return;
-    }
     const message = err instanceof Error ? err.message : 'Terjadi kesalahan pada server.';
-    fail(res, 500, message);
+    if (!res.headersSent) fail(res, 500, message);
   });
 
   return app;

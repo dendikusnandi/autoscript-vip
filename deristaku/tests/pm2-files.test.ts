@@ -271,6 +271,22 @@ describe('Panel file PM2: autentikasi & CRUD', () => {
     assert.equal(fs.existsSync(path.join(ctx.appDir, 'worker.js')), false);
   });
 
+  it('upload file dari perangkat berukuran besar (di atas 256 KB) diterima', async () => {
+    const content = `// ${'a'.repeat(400 * 1024)}\n`;
+    assert.ok(Buffer.byteLength(content) > 256 * 1024);
+    const upload = await call<Pm2FileWriteResult>('POST', '/api/pm2/upload', {
+      path: ctx.appDir,
+      filename: 'besar.js',
+      contentBase64: Buffer.from(content).toString('base64'),
+    });
+    assert.equal(upload.status, 201);
+    assert.equal(upload.json.data?.rel, 'besar.js');
+    assert.equal(fs.readFileSync(path.join(ctx.appDir, 'besar.js'), 'utf8'), content);
+
+    const removed = await call('DELETE', `/api/pm2/file?path=${encodeURIComponent(ctx.appDir)}&file=besar.js`);
+    assert.equal(removed.status, 200);
+  });
+
   it('tidak bisa menulis ke folder lain lewat symlink keluar folder', async () => {
     fs.symlinkSync(ctx.otherDir, path.join(ctx.appDir, 'keluar'));
     const res = await call('POST', '/api/pm2/file', {

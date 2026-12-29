@@ -1,18 +1,11 @@
 import type {
   ApiResult,
   AuthState,
-  CreateSubdomainInput,
-  CreateSubdomainResult,
   Entry,
   EntryInput,
   EntryView,
   FolderInspect,
   FsListing,
-  RemoveSubdomainResult,
-  SubdomainListData,
-  WebSiteView,
-  WebUploadFileInput,
-  WebUploadResult,
   Pm2AppDetail,
   Pm2AppInput,
   Pm2AppView,
@@ -89,18 +82,6 @@ export const api = {
   updateEntry: (id: string, input: EntryInput) => request<Entry>(`/entries/${id}`, { method: 'PUT', body: input }),
   deleteEntry: (id: string) => request<{ removed: boolean }>(`/entries/${id}`, { method: 'DELETE' }),
   syncEntry: (id: string) => request<Entry>(`/entries/${id}/sync`, { method: 'POST' }),
-
-  subdomains: () => request<SubdomainListData>('/subdomains').then((r) => r.data),
-  createSubdomain: (input: CreateSubdomainInput) =>
-    request<CreateSubdomainResult>('/subdomains', { method: 'POST', body: input }),
-  removeSubdomain: (id: string) =>
-    request<RemoveSubdomainResult>(`/subdomains/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  uploadWebFiles: (siteId: string, files: WebUploadFileInput[]) =>
-    request<WebUploadResult>(`/web-sites/${encodeURIComponent(siteId)}/upload`, { method: 'POST', body: { files } }),
-  deleteWebFile: (siteId: string, path: string) =>
-    request<WebSiteView>(`/web-sites/${encodeURIComponent(siteId)}/files?path=${encodeURIComponent(path)}`, {
-      method: 'DELETE',
-    }).then((r) => r.data),
 
   ports: () => request<PortsResponse>('/ports').then((r) => r.data),
   checkPort: (port: number) =>

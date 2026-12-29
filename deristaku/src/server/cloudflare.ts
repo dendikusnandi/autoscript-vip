@@ -21,7 +21,7 @@ export interface CfDnsRecord {
 }
 
 export interface CfRecordInput {
-  type: 'A' | 'NS';
+  type: 'A';
   name: string;
   content: string;
   proxied: boolean;
@@ -67,7 +67,6 @@ export interface CfClient {
   listZones(): Promise<ZoneInfo[]>;
   findZoneByName(name: string): Promise<ZoneInfo | null>;
   listARecords(zoneId: string, name: string): Promise<CfDnsRecord[]>;
-  listRecords(zoneId: string, name: string, type?: string): Promise<CfDnsRecord[]>;
   createRecord(zoneId: string, input: CfRecordInput): Promise<CfDnsRecord>;
   updateRecord(zoneId: string, recordId: string, input: CfRecordInput): Promise<CfDnsRecord>;
   deleteRecord(zoneId: string, recordId: string): Promise<void>;
@@ -163,15 +162,6 @@ export function createCfClient(opts: { token: string; apiBase: string; timeoutMs
       const result = await request<CfDnsRecord[]>(
         'GET',
         `/zones/${zoneId}/dns_records?type=A&name=${encodeURIComponent(name)}&per_page=100`,
-      );
-      return result ?? [];
-    },
-
-    async listRecords(zoneId, name, type) {
-      const typeQuery = type ? `&type=${encodeURIComponent(type)}` : '';
-      const result = await request<CfDnsRecord[]>(
-        'GET',
-        `/zones/${zoneId}/dns_records?name=${encodeURIComponent(name)}${typeQuery}&per_page=100`,
       );
       return result ?? [];
     },

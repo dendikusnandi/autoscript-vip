@@ -66,12 +66,6 @@ PANEL_DOMAIN="${PANEL_DOMAIN:-$(env_existing DERISTAKU_PANEL_DOMAIN DERISTA_PANE
 PANEL_DOMAIN="${PANEL_DOMAIN:-deristaku.dendikusnandi.my.id}"
 DEFAULT_ZONE="${DEFAULT_ZONE:-$(env_existing DERISTAKU_DEFAULT_ZONE DERISTA_DEFAULT_ZONE)}"
 DEFAULT_ZONE="${DEFAULT_ZONE:-}"
-WEB_ROOT="${WEB_ROOT:-$(env_existing DERISTAKU_WEB_ROOT)}"
-WEB_ROOT="${WEB_ROOT:-/var/www/deristaku-web}"
-SUBDOMAIN_ZONE="${SUBDOMAIN_ZONE:-$(env_existing DERISTAKU_SUBDOMAIN_ZONE)}"
-SUBDOMAIN_ZONE="${SUBDOMAIN_ZONE:-dendikusnandi.my.id}"
-MAX_RANDOM="${MAX_RANDOM:-$(env_existing DERISTAKU_MAX_RANDOM_SUBDOMAINS)}"
-MAX_RANDOM="${MAX_RANDOM:-15}"
 CLI_KEY="${CLI_KEY:-$(env_existing DERISTAKU_CLI_KEY)}"
 if [ -z "${CLI_KEY:-}" ]; then
   CLI_KEY="$(openssl rand -hex 24)"
@@ -167,8 +161,7 @@ fi
 echo "    PM2 $(pm2 -v 2>/dev/null | tail -1) di $(command -v pm2)"
 
 echo "[3/8] Menyalin aplikasi ke $APP_DIR..."
-mkdir -p "$APP_DIR" "$WEB_ROOT"
-chmod 755 "$WEB_ROOT"
+mkdir -p "$APP_DIR"
 rsync -a --delete \
   --exclude node_modules --exclude dist --exclude .git \
   --exclude '.derista-*' --exclude '.deristaku-*' \
@@ -226,9 +219,6 @@ DERISTAKU_NGINX_HTTP_PORT=$PANEL_NGINX_HTTP_PORT
 DERISTAKU_NGINX_HTTPS_PORT=$PANEL_NGINX_HTTPS_PORT
 DERISTAKU_ORIGIN_CERT=$ORIGIN_CERT
 DERISTAKU_ORIGIN_KEY=$ORIGIN_KEY
-DERISTAKU_WEB_ROOT=$WEB_ROOT
-DERISTAKU_SUBDOMAIN_ZONE=$SUBDOMAIN_ZONE
-DERISTAKU_MAX_RANDOM_SUBDOMAINS=$MAX_RANDOM
 DERISTAKU_CLI_KEY=$CLI_KEY
 EOF
   chmod 600 "$ENV_FILE"
@@ -253,9 +243,6 @@ else
   set_env DERISTAKU_NGINX_CONF_NAME "$NGINX_CONF_NAME"
   set_env DERISTAKU_ORIGIN_CERT "$ORIGIN_CERT"
   set_env DERISTAKU_ORIGIN_KEY "$ORIGIN_KEY"
-  set_env DERISTAKU_WEB_ROOT "$WEB_ROOT"
-  set_env DERISTAKU_SUBDOMAIN_ZONE "$SUBDOMAIN_ZONE"
-  set_env DERISTAKU_MAX_RANDOM_SUBDOMAINS "$MAX_RANDOM"
   set_env DERISTAKU_CLI_KEY "$CLI_KEY"
   echo "    $ENV_FILE sudah ada, password dipertahankan (nilai lain diperbarui)."
 fi
@@ -312,7 +299,7 @@ server {
 $PANEL_LISTEN    server_name $PANEL_DOMAIN;
 
 $PANEL_SSL
-    client_max_body_size 20m;
+    client_max_body_size 4m;
 
     location / {
         proxy_pass http://127.0.0.1:$PANEL_PORT;

@@ -11,7 +11,6 @@ import { Login } from './components/Login';
 import { Pm2View } from './components/Pm2View';
 import { PortsView } from './components/PortsView';
 import { SettingsView } from './components/SettingsView';
-import { SubdomainView } from './components/SubdomainView';
 import { TerminalView } from './components/TerminalView';
 import { useToast } from './components/Toast';
 
@@ -243,8 +242,6 @@ export function App() {
           cfEnabled={settings?.cfConfigured ?? false}
         />
       ) : null}
-
-      {page === 'subdomain' ? <SubdomainView /> : null}
 
       {page === 'pm2' ? (
         <Pm2View onCreateMapping={(port) => setModal({ mode: 'create', initialPort: port })} />

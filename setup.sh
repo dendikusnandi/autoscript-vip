@@ -116,23 +116,178 @@ else
     echo -e "${OK} IP Address ( ${green}${IP}${NC} )"
 fi
 
-echo ""
-echo -e "${YELLOW}----------------------------------------------------------${NC}"
-echo -e " Masukkan domain/subdomain yang sudah mengarah ke IP VPS ini."
-echo -e " Contoh: vpn.domainanda.com"
-echo -e "${YELLOW}----------------------------------------------------------${NC}"
-INSTALL_DOMAIN=""
-while true; do
-    if ! read -rp " Masukan Domain: " INSTALL_DOMAIN; then
-        echo -e "${ERROR} Input domain dibatalkan."
+RANDOM_SUBDOMAIN_ZONE="dendikusnandi.my.id"
+RANDOM_SUBDOMAIN_STATE="/etc/xray/random-subdomain.env"
+CF_API_BASE="https://api.cloudflare.com/client/v4"
+
+cf_zone_id() {
+    curl -fsS --connect-timeout 10 -H "Authorization: Bearer $1" \
+        "${CF_API_BASE}/zones?name=$2" 2>/dev/null \
+        | grep -o '"id":"[^"]*"' | head -n1 | cut -d'"' -f4
+}
+
+cf_record_exists() {
+    curl -fsS --connect-timeout 10 -H "Authorization: Bearer $1" \
+        "${CF_API_BASE}/zones/$2/dns_records?name=$3" 2>/dev/null \
+        | grep -q '"result":\[{'
+}
+
+cf_create_record() {
+    curl -fsS --connect-timeout 15 -X POST -H "Authorization: Bearer $1" \
+        -H "Content-Type: application/json" -d "$3" \
+        "${CF_API_BASE}/zones/$2/dns_records" 2>/dev/null \
+        | grep -q '"success":true'
+}
+
+cf_token_active() {
+    curl -fsS --connect-timeout 10 -H "Authorization: Bearer $1" \
+        "${CF_API_BASE}/user/tokens/verify" 2>/dev/null | grep -q '"status":"active"'
+}
+
+cf_token_from_vps() {
+    local token="${CLOUDFLARE_API_TOKEN:-}"
+    if [[ -z "$token" && -f /etc/deristaku/deristaku.env ]]; then
+        token=$(grep -E '^CLOUDFLARE_API_TOKEN=' /etc/deristaku/deristaku.env | tail -n1 | cut -d= -f2-)
+    fi
+    if [[ -z "$token" && -f /var/lib/deristaku/db.json ]]; then
+        token=$(grep -o '"cfToken":"[^"]*"' /var/lib/deristaku/db.json | head -n1 | cut -d'"' -f4)
+    fi
+    printf '%s' "$token"
+}
+
+wait_random_dns() {
+    local i
+    for i in $(seq 1 20); do
+        if curl -fsS --connect-timeout 5 -H 'accept: application/dns-json' \
+            "https://cloudflare-dns.com/dns-query?name=$1&type=A" 2>/dev/null \
+            | grep -q "\"data\":\"$2\""; then
+            return 0
+        fi
+        sleep 6
+    done
+    return 1
+}
+
+generate_random_subdomain() {
+    local token zone_id number fqdn ns_fqdn web_fqdn attempt
+    token="${CLOUDFLARE_API_TOKEN:-}"
+    if [[ -z "$token" ]]; then
+        echo -e "${ERROR} Cloudflare API Token tidak tersedia untuk membuat subdomain random."
         exit 1
     fi
-    INSTALL_DOMAIN=$(echo "$INSTALL_DOMAIN" | tr -d '[:space:]')
-    if [[ -n "$INSTALL_DOMAIN" && "$INSTALL_DOMAIN" == *.* ]]; then
-        break
+    if [[ -z "${IP:-}" ]]; then
+        echo -e "${ERROR} IP VPS tidak terdeteksi; tidak bisa membuat record A subdomain random."
+        exit 1
     fi
-    echo -e "${ERROR} Domain tidak valid. Gunakan format seperti vpn.domain.com"
+    zone_id=$(cf_zone_id "$token" "$RANDOM_SUBDOMAIN_ZONE")
+    if [[ -z "$zone_id" ]]; then
+        echo -e "${ERROR} Zona ${RANDOM_SUBDOMAIN_ZONE} tidak ditemukan di Cloudflare atau token tidak punya akses DNS."
+        exit 1
+    fi
+
+    echo -e "${OK} Mencari angka random 5 digit yang masih kosong di Cloudflare..."
+    for attempt in $(seq 1 30); do
+        number=$(printf '%05d' $(( (RANDOM * 32768 + RANDOM) % 99999 + 1 )))
+        fqdn="free-${number}.${RANDOM_SUBDOMAIN_ZONE}"
+        ns_fqdn="dns.free-${number}.${RANDOM_SUBDOMAIN_ZONE}"
+        web_fqdn="web${number}.${RANDOM_SUBDOMAIN_ZONE}"
+        if cf_record_exists "$token" "$zone_id" "$fqdn" \
+            || cf_record_exists "$token" "$zone_id" "$ns_fqdn" \
+            || cf_record_exists "$token" "$zone_id" "$web_fqdn"; then
+            continue
+        fi
+        if ! cf_create_record "$token" "$zone_id" \
+            "{\"type\":\"A\",\"name\":\"${fqdn}\",\"content\":\"${IP}\",\"proxied\":false,\"ttl\":300}"; then
+            echo -e "${ERROR} Gagal membuat record A ${fqdn} di Cloudflare."
+            exit 1
+        fi
+        if ! cf_create_record "$token" "$zone_id" \
+            "{\"type\":\"NS\",\"name\":\"${ns_fqdn}\",\"content\":\"${fqdn}\",\"proxied\":false,\"ttl\":300}" \
+            && ! cf_create_record "$token" "$zone_id" \
+            "{\"type\":\"NS\",\"name\":\"${ns_fqdn}\",\"content\":\"${fqdn}\",\"proxied\":false,\"ttl\":1}"; then
+            echo -e "${ERROR} Gagal membuat record NS SlowDNS ${ns_fqdn} di Cloudflare."
+            exit 1
+        fi
+
+        INSTALL_DOMAIN="$fqdn"
+        mkdir -p /etc/xray
+        {
+            echo "RANDOM_SUBDOMAIN_NUMBER=${number}"
+            echo "RANDOM_SUBDOMAIN_ZONE=${RANDOM_SUBDOMAIN_ZONE}"
+            echo "RANDOM_SUBDOMAIN_DOMAIN=${fqdn}"
+            echo "RANDOM_SUBDOMAIN_WEB=web${number}"
+            echo "RANDOM_SUBDOMAIN_SLOWDNS=${ns_fqdn}"
+        } > "$RANDOM_SUBDOMAIN_STATE"
+        chmod 600 "$RANDOM_SUBDOMAIN_STATE"
+        echo -e "${OK} Subdomain random dibuat: ${green}${fqdn}${NC}"
+        echo -e "${OK} DNS: ${fqdn} -> ${IP} (abu-abu/DNS only, TTL 300) | NS ${ns_fqdn} -> ${fqdn}"
+        echo -e "${OK} SlowDNS: ${ns_fqdn} | Web Deristaku: ${web_fqdn} (mapping dibuat setelah panel terpasang)"
+        wait_random_dns "$fqdn" "$IP" || echo -e "${ERROR} Record ${fqdn} belum terlihat di DNS publik; lanjut dan tunggu propagasi TTL 5 menit bila SSL gagal."
+        return 0
+    done
+    echo -e "${ERROR} Tidak menemukan angka 5 digit yang kosong setelah beberapa percobaan."
+    exit 1
+}
+
+echo ""
+echo -e "${YELLOW}----------------------------------------------------------${NC}"
+echo -e " Pilih jenis subdomain untuk instalasi:"
+echo -e "  ${green}[1]${NC} Masukkan subdomain sendiri (contoh: vpn.domainanda.com)"
+echo -e "  ${green}[2]${NC} Subdomain random free-XXXXX.${RANDOM_SUBDOMAIN_ZONE}"
+echo -e "      (A abu-abu TTL 5 menit + SlowDNS dns.free-XXXXX + Web Deristaku webXXXXX)"
+echo -e "${YELLOW}----------------------------------------------------------${NC}"
+DOMAIN_MODE=""
+while true; do
+    if ! read -rp " Pilih [1/2]: " DOMAIN_CHOICE; then
+        echo -e "${ERROR} Pilihan dibatalkan."
+        exit 1
+    fi
+    case "${DOMAIN_CHOICE//[[:space:]]/}" in
+        1) DOMAIN_MODE="custom"; break ;;
+        2) DOMAIN_MODE="random"; break ;;
+        *) echo -e "${ERROR} Pilihan tidak valid. Ketik 1 atau 2." ;;
+    esac
 done
+
+INSTALL_DOMAIN=""
+if [[ "$DOMAIN_MODE" == "random" ]]; then
+    CF_TOKEN="$(cf_token_from_vps)"
+    if ! cf_token_active "$CF_TOKEN"; then
+        echo -e " Subdomain random butuh Cloudflare API Token dengan izin Edit DNS zona ${green}${RANDOM_SUBDOMAIN_ZONE}${NC}."
+        echo -e " Buat di https://dash.cloudflare.com/profile/api-tokens (template Edit zone DNS)."
+        while true; do
+            if ! read -rsp " Masukkan Cloudflare API Token: " CF_TOKEN; then
+                echo
+                echo -e "${ERROR} Input token dibatalkan."
+                exit 1
+            fi
+            echo
+            CF_TOKEN=$(printf '%s' "$CF_TOKEN" | tr -d '[:space:]')
+            if [[ -n "$CF_TOKEN" ]] && cf_token_active "$CF_TOKEN"; then
+                break
+            fi
+            echo -e "${ERROR} Token Cloudflare tidak valid atau tidak aktif. Coba lagi."
+        done
+    fi
+    export CLOUDFLARE_API_TOKEN="$CF_TOKEN"
+    generate_random_subdomain
+else
+    echo -e "${YELLOW}----------------------------------------------------------${NC}"
+    echo -e " Masukkan domain/subdomain yang sudah mengarah ke IP VPS ini."
+    echo -e " Contoh: vpn.domainanda.com"
+    echo -e "${YELLOW}----------------------------------------------------------${NC}"
+    while true; do
+        if ! read -rp " Masukan Domain: " INSTALL_DOMAIN; then
+            echo -e "${ERROR} Input domain dibatalkan."
+            exit 1
+        fi
+        INSTALL_DOMAIN=$(echo "$INSTALL_DOMAIN" | tr -d '[:space:]')
+        if [[ -n "$INSTALL_DOMAIN" && "$INSTALL_DOMAIN" == *.* ]]; then
+            break
+        fi
+        echo -e "${ERROR} Domain tidak valid. Gunakan format seperti vpn.domain.com"
+    done
+fi
 
 mkdir -p /var/lib/kyt /etc/xray
 echo "IP=${IP}" > /var/lib/kyt/ipvps.conf
@@ -142,7 +297,7 @@ echo -e "${OK} Domain disimpan: ${green}${INSTALL_DOMAIN}${NC}"
 echo -e "${OK} Memulai instalasi otomatis tanpa prompt tambahan..."
 sleep 2
 
-# Input domain adalah satu-satunya input interaktif selama instalasi.
+# Pilihan subdomain (dan token Cloudflare bila random) adalah input interaktif selama instalasi.
 # Perintah lanjutan menerima EOF agar proses berjalan non-interaktif.
 exec </dev/null
 export GIT_TERMINAL_PROMPT=0
@@ -972,7 +1127,7 @@ function menu(){
     print_install "Memasang Menu Packet"
     mkdir -p /usr/local/sbin /opt/autoxray/menu
     mkdir -p /etc/autoscript-vip
-    MENU_FILES="addhost addss addssh addtr addvless addws asu autobackup autokill autoreboot backup bw ceklim cekss cekssh cektr cekvless cekws clearcache clearlog delexp delss delssh deltr delvless delws fixcert kacuk kontol limitspeed lock m-deristaku m-noob m-slowdns m-sshws m-subdomain m-ssws m-system m-trojan m-vless m-vmess member menu menu-backup online-lib prot renewss renewssh renewtr renewvless renewws restart restore run sdo speedtest tendang trial trialss trialtr trialvless trialws udepe ui unlock update-menu xp"
+    MENU_FILES="addhost addss addssh addtr addvless addws asu autobackup autokill autoreboot backup bw ceklim cekss cekssh cektr cekvless cekws clearcache clearlog delexp delss delssh deltr delvless delws fixcert kacuk kontol limitspeed lock m-deristaku m-noob m-slowdns m-sshws m-ssws m-system m-trojan m-vless m-vmess member menu menu-backup online-lib prot renewss renewssh renewtr renewvless renewws restart restore run sdo speedtest tendang trial trialss trialtr trialvless trialws udepe ui unlock update-menu xp"
     for file in $MENU_FILES; do
         fetch_file "menu/$file" "/usr/local/sbin/$file" >/dev/null 2>&1 || { print_error "Menu $file tidak ditemukan"; exit 1; }
         chmod +x "/usr/local/sbin/$file"
@@ -1155,6 +1310,49 @@ function ins_deristaku(){
     fi
 }
 
+# Buat mapping Web Deristaku (webXXXXX -> panel) untuk subdomain random setelah panel terpasang.
+function finalize_random_subdomain(){
+    [ -f "$RANDOM_SUBDOMAIN_STATE" ] || return 0
+    local num zone web_name env_file cli_key panel_port i code entries resp
+    num=$(grep -E '^RANDOM_SUBDOMAIN_NUMBER=' "$RANDOM_SUBDOMAIN_STATE" | tail -n1 | cut -d= -f2-)
+    zone=$(grep -E '^RANDOM_SUBDOMAIN_ZONE=' "$RANDOM_SUBDOMAIN_STATE" | tail -n1 | cut -d= -f2-)
+    env_file=/etc/deristaku/deristaku.env
+    if [ -z "$num" ] || [ -z "$zone" ] || [ ! -f "$env_file" ]; then
+        return 0
+    fi
+    web_name="web${num}"
+    cli_key=$(grep -E '^DERISTAKU_CLI_KEY=' "$env_file" | tail -n1 | cut -d= -f2-)
+    panel_port=$(grep -E '^PORT=' "$env_file" | tail -n1 | cut -d= -f2-)
+    [ -n "$panel_port" ] || panel_port=8090
+    if [ -z "$cli_key" ]; then
+        print_error "Kunci CLI panel tidak ditemukan; buat mapping ${web_name}.${zone} manual di panel."
+        return 0
+    fi
+
+    for i in $(seq 1 20); do
+        code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${panel_port}/api/auth/me" 2>/dev/null || true)
+        [ "$code" = "401" ] && break
+        sleep 1
+    done
+
+    entries=$(curl -fsS --connect-timeout 10 -H "x-deristaku-cli-key: ${cli_key}" \
+        "http://127.0.0.1:${panel_port}/api/entries" 2>/dev/null || true)
+    if printf '%s' "$entries" | grep -q "\"${web_name}.${zone}\""; then
+        print_ok "Mapping ${web_name}.${zone} sudah ada di panel Deristaku."
+        return 0
+    fi
+
+    resp=$(curl -fsS --connect-timeout 20 -X POST \
+        -H "x-deristaku-cli-key: ${cli_key}" -H "Content-Type: application/json" \
+        -d "{\"name\":\"${web_name}.${zone}\",\"zone\":\"${zone}\",\"subdomain\":\"${web_name}\",\"port\":${panel_port},\"proxied\":true,\"ttl\":1,\"enabled\":true,\"notes\":\"Mapping Web Deristaku otomatis dari setup subdomain random\"}" \
+        "http://127.0.0.1:${panel_port}/api/entries" 2>/dev/null || true)
+    if printf '%s' "$resp" | grep -q '"ok":true'; then
+        print_ok "Mapping Web Deristaku dibuat: https://${web_name}.${zone} -> port ${panel_port} (kelola di menu Mapping panel)"
+    else
+        print_error "Mapping ${web_name}.${zone} gagal dibuat otomatis. Buat manual di menu Mapping panel (port ${panel_port})."
+    fi
+}
+
 # Pasang engine limit IP & kuota (service limit-ip, tanpa cron lama)
 function ins_limit(){
     clear
@@ -1237,6 +1435,7 @@ clear
     ins_limit
     enable_services
     ins_deristaku
+    finalize_random_subdomain
     cleanup_install
     restart_system
 }

@@ -68,10 +68,7 @@ export interface ApplyResult {
 
 export async function applyNginxConfig(entries: Entry[], config: Config): Promise<ApplyResult> {
   const content = renderNginxConfig(entries, config);
-  return applyNginxFile(config, config.nginxConfName, content);
-}
 
-export async function applyNginxFile(config: Config, fileName: string, content: string): Promise<ApplyResult> {
   if (config.simulate) {
     return {
       ok: true,
@@ -80,8 +77,8 @@ export async function applyNginxFile(config: Config, fileName: string, content: 
     };
   }
 
-  const available = path.join(config.nginxAvailableDir, fileName);
-  const enabledLink = path.join(config.nginxEnabledDir, fileName);
+  const available = nginxConfPath(config);
+  const enabledLink = path.join(config.nginxEnabledDir, config.nginxConfName);
   const previous = fs.existsSync(available) ? fs.readFileSync(available, 'utf8') : null;
 
   try {
@@ -116,7 +113,7 @@ export async function applyNginxFile(config: Config, fileName: string, content: 
   }
 }
 
-export function sanitizeExecError(err: Error & { stderr?: string }): string {
+function sanitizeExecError(err: Error & { stderr?: string }): string {
   const text = (err.stderr || err.message || 'unknown').trim();
   const lines = text.split('\n').filter(Boolean);
   return lines.slice(-3).join(' | ');

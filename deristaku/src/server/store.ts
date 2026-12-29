@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Entry, GeneratedSubdomain, WebSite } from '../shared/types.js';
+import type { Entry } from '../shared/types.js';
 import { DEFAULT_THEME, mergeTheme, type ThemeColors } from '../shared/theme.js';
 import { hashPassword } from './auth.js';
 
@@ -16,8 +16,6 @@ export interface Settings {
 
 export interface StoreShape {
   entries: Entry[];
-  subdomains: GeneratedSubdomain[];
-  webSites: WebSite[];
   settings: Settings;
 }
 
@@ -37,8 +35,6 @@ export class Store {
         ...e,
         ttl: typeof e.ttl === 'number' && Number.isInteger(e.ttl) ? e.ttl : e.proxied ? 1 : 300,
       }));
-      parsed.subdomains = Array.isArray(parsed.subdomains) ? parsed.subdomains : [];
-      parsed.webSites = Array.isArray(parsed.webSites) ? parsed.webSites : [];
       parsed.settings.theme = mergeTheme(parsed.settings.theme);
       this.data = parsed;
       this.initialPassword = null;
@@ -54,8 +50,6 @@ export class Store {
     this.initialPassword = initialPassword;
     this.data = {
       entries: [],
-      subdomains: [],
-      webSites: [],
       settings: {
         cfToken: null,
         vpsIp: defaults.vpsIp,
@@ -115,58 +109,6 @@ export class Store {
     const before = this.data.entries.length;
     this.data.entries = this.data.entries.filter((e) => e.id !== id);
     if (this.data.entries.length === before) return false;
-    this.save();
-    return true;
-  }
-
-  listSubdomains(): GeneratedSubdomain[] {
-    return [...this.data.subdomains].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  }
-
-  getSubdomain(id: string): GeneratedSubdomain | undefined {
-    return this.data.subdomains.find((s) => s.id === id);
-  }
-
-  insertSubdomain(subdomain: GeneratedSubdomain): GeneratedSubdomain {
-    this.data.subdomains.push(subdomain);
-    this.save();
-    return subdomain;
-  }
-
-  deleteSubdomain(id: string): boolean {
-    const before = this.data.subdomains.length;
-    this.data.subdomains = this.data.subdomains.filter((s) => s.id !== id);
-    if (this.data.subdomains.length === before) return false;
-    this.save();
-    return true;
-  }
-
-  listWebSites(): WebSite[] {
-    return [...this.data.webSites].sort((a, b) => a.fqdn.localeCompare(b.fqdn));
-  }
-
-  getWebSite(id: string): WebSite | undefined {
-    return this.data.webSites.find((w) => w.id === id);
-  }
-
-  insertWebSite(site: WebSite): WebSite {
-    this.data.webSites.push(site);
-    this.save();
-    return site;
-  }
-
-  touchWebSite(id: string): WebSite | undefined {
-    const site = this.data.webSites.find((w) => w.id === id);
-    if (!site) return undefined;
-    site.updatedAt = new Date().toISOString();
-    this.save();
-    return site;
-  }
-
-  deleteWebSite(id: string): boolean {
-    const before = this.data.webSites.length;
-    this.data.webSites = this.data.webSites.filter((w) => w.id !== id);
-    if (this.data.webSites.length === before) return false;
     this.save();
     return true;
   }

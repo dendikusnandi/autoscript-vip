@@ -159,7 +159,7 @@ fi
 ui_footer
 
 ui_blank
-ui_header "MENU UTAMA" "Pilih nomor 1-22 · 0 untuk keluar"
+ui_header "MENU UTAMA" "Pilih nomor 1-21 · 0 untuk keluar"
 ui_item2 01 "SSH MENU" 12 "RUNNING"
 ui_item2 02 "VMESS MENU" 13 "INFO PORT"
 ui_item2 03 "VLESS MENU" 14 "SLOWDNS MENU"
@@ -170,10 +170,10 @@ ui_item2 07 "INSTALL UDP" 18 "RESTART BANNER"
 ui_item2 08 "BCKP/RSTR" 19 "SPEEDTEST"
 ui_item2 09 "GOTOP X RAM" 20 "EKSTRAK MENU"
 ui_item2 10 "RESTART ALL" 21 "DERISTAKU"
-ui_item2 11 "UPDATE MENU" 22 "SUBDOMAIN"
+ui_item 11 "UPDATE MENU"
 ui_footer "Pilih 0 / x untuk keluar"
 
-ui_prompt "Pilihan [1-22]" opt
+ui_prompt "Pilihan [1-21]" opt
 case "$opt" in
 1 | 01) clear; m-sshws ;;
 2 | 02) clear; m-vmess ;;
@@ -196,7 +196,6 @@ case "$opt" in
 19) clear; speedtest ;;
 20) clear; m-system ;;
 21) clear; m-deristaku ;;
-22) clear; m-subdomain ;;
 0 | 00 | x | X) exit 0 ;;
 *) clear; exec menu ;;
 esac

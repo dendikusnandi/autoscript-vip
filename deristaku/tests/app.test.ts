@@ -31,9 +31,6 @@ class MockCf implements CfClient {
   async listARecords(_zoneId: string, name: string) {
     return this.records.filter((r) => r.name === name && r.type === 'A');
   }
-  async listRecords(_zoneId: string, name: string, type?: string) {
-    return this.records.filter((r) => r.name === name && (!type || r.type === type));
-  }
   async createRecord(_zoneId: string, input: CfRecordInput) {
     const rec: CfDnsRecord = { id: `rec-${this.seq++}`, ...input };
     this.records.push(rec);
@@ -112,9 +109,6 @@ before(async () => {
   const config = loadConfig({
     simulate: true,
     dataDir: dir,
-    webRoot: path.join(dir, 'web-root'),
-    nginxHttpPort: 2052,
-    nginxHttpsPort: 2053,
     adminPasswordEnv: 'test-admin-pw',
     vpsIp: '157.15.125.110',
     defaultZone: 'dendikusnandi.my.id',
@@ -447,105 +441,6 @@ describe('cek port', () => {
       assert.ok(Number.isInteger(p.port) && p.port > 0);
       assert.ok(p.addresses.length > 0);
     }
-  });
-});
-
-describe('subdomain & web deristaku', () => {
-  it('generate random membuat free-XXXXX abu-abu TTL 300, SlowDNS NS, dan webXXXXX', async () => {
-    const res = await call<{ subdomain: { id: string; number: string; fqdn: string; slowdnsFqdn: string; webFqdn: string; webSiteId: string }; warnings: string[] }>(
-      'POST',
-      '/api/subdomains',
-      { kind: 'random' },
-    );
-    assert.equal(res.status, 201);
-    const data = res.json.data!;
-    assert.match(data.subdomain.number, /^\d{5}$/);
-    const n = data.subdomain.number;
-    assert.equal(data.subdomain.fqdn, `free-${n}.dendikusnandi.my.id`);
-    assert.equal(data.subdomain.slowdnsFqdn, `dns.free-${n}.dendikusnandi.my.id`);
-    assert.equal(data.subdomain.webFqdn, `web${n}.dendikusnandi.my.id`);
-
-    const main = ctx.cf.records.find((r) => r.name === `free-${n}.dendikusnandi.my.id`);
-    assert.ok(main);
-    assert.equal(main.type, 'A');
-    assert.equal(main.content, '157.15.125.110');
-    assert.equal(main.proxied, false);
-    assert.equal(main.ttl, 300);
-
-    const ns = ctx.cf.records.find((r) => r.name === `dns.free-${n}.dendikusnandi.my.id`);
-    assert.ok(ns);
-    assert.equal(ns.type, 'NS');
-    assert.equal(ns.content, `free-${n}.dendikusnandi.my.id`);
-
-    const web = ctx.cf.records.find((r) => r.name === `web${n}.dendikusnandi.my.id`);
-    assert.ok(web);
-    assert.equal(web.type, 'A');
-    assert.equal(web.proxied, true);
-    assert.ok(ctx.cf.originRules.some((r) => r.ref === `deristaku_web_${n}`));
-
-    const list = await call<{ webSites: { id: string; fqdn: string }[]; subdomains: unknown[] }>('GET', '/api/subdomains');
-    assert.equal(list.status, 200);
-    assert.ok(list.json.data?.webSites.some((s) => s.id === `web${n}`));
-  });
-
-  it('upload file dari perangkat ke webXXXXX lalu hapus file', async () => {
-    const list = await call<{ webSites: { id: string }[] }>('GET', '/api/subdomains');
-    const siteId = list.json.data!.webSites[0]!.id;
-    const html = Buffer.from('<!doctype html><h1>Halo</h1>').toString('base64');
-
-    const up = await call<{
-      site: { files: { path: string; size: number }[] };
-      uploaded: string[];
-      replaced: string[];
-    }>(
-      'POST',
-      `/api/web-sites/${siteId}/upload`,
-      { files: [{ path: 'index.html', contentBase64: html }, { path: 'assets/app.js', contentBase64: Buffer.from('console.log(1)').toString('base64') }] },
-    );
-    assert.equal(up.status, 200);
-    assert.deepEqual(up.json.data?.uploaded, ['assets/app.js']);
-    assert.deepEqual(up.json.data?.replaced, ['index.html']);
-    assert.ok(up.json.data?.site.files.some((f) => f.path === 'index.html' && f.size > 0));
-
-    const bad = await call('POST', `/api/web-sites/${siteId}/upload`, {
-      files: [{ path: '../keluar.txt', contentBase64: html }],
-    });
-    assert.equal(bad.status, 400);
-
-    const del = await call<{ files: { path: string }[] }>('DELETE', `/api/web-sites/${siteId}/files?path=assets/app.js`);
-    assert.equal(del.status, 200);
-    assert.equal(del.json.data?.files.some((f) => f.path === 'assets/app.js'), false);
-  });
-
-  it('hapus subdomain random membersihkan Cloudflare', async () => {
-    const list = await call<{ subdomains: { id: string; number: string }[] }>('GET', '/api/subdomains');
-    const item = list.json.data!.subdomains.find((s) => s.number)!;
-    const res = await call('DELETE', `/api/subdomains/${item.id}`);
-    assert.equal(res.status, 200);
-    const n = item.number;
-    assert.equal(ctx.cf.records.some((r) => r.name.includes(`free-${n}.`) || r.name === `web${n}.dendikusnandi.my.id`), false);
-    assert.equal(ctx.cf.originRules.some((r) => r.ref === `deristaku_web_${n}`), false);
-  });
-
-  it('subdomain sendiri hanya membuat record A abu-abu TTL 300 tanpa SlowDNS/web', async () => {
-    const res = await call<{ subdomain: { fqdn: string; slowdnsFqdn: string | null; webFqdn: string | null } }>(
-      'POST',
-      '/api/subdomains',
-      { kind: 'custom', label: 'vpnku' },
-    );
-    assert.equal(res.status, 201);
-    assert.equal(res.json.data?.subdomain.fqdn, 'vpnku.dendikusnandi.my.id');
-    assert.equal(res.json.data?.subdomain.slowdnsFqdn, null);
-    assert.equal(res.json.data?.subdomain.webFqdn, null);
-    const rec = ctx.cf.records.find((r) => r.name === 'vpnku.dendikusnandi.my.id');
-    assert.equal(rec?.proxied, false);
-    assert.equal(rec?.ttl, 300);
-    assert.equal(ctx.cf.records.some((r) => r.name.startsWith('dns.vpnku') || r.name.startsWith('webvpnku')), false);
-
-    const dup = await call('POST', '/api/subdomains', { kind: 'custom', label: 'vpnku' });
-    assert.equal(dup.status, 400);
-    const invalid = await call('POST', '/api/subdomains', { kind: 'custom', label: 'bad label!' });
-    assert.equal(invalid.status, 400);
   });
 });
 
