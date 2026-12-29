@@ -108,7 +108,11 @@ export function createApp(opts: AppOptions): express.Express {
     smallJson(req, res, next);
   });
 
-  const authDeps = { getSecret: () => store.settings.sessionSecret, sessionDays: SESSION_DAYS };
+  const authDeps = {
+    getSecret: () => store.settings.sessionSecret,
+    sessionDays: SESSION_DAYS,
+    cliKey: config.cliKey,
+  };
   const attempts = new Map<string, LoginAttempt>();
   const zoneCache: { at: number; zones: ZoneInfo[] } = { at: 0, zones: [] };
 

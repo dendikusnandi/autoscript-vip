@@ -74,6 +74,8 @@ export function clearSessionCookie(secure: boolean): string {
 export interface AuthDeps {
   getSecret: () => string;
   sessionDays: number;
+  /** Kunci khusus CLI lokal (menu terminal VPS); hanya berlaku dari loopback tanpa proxy. */
+  cliKey?: string | null;
 }
 
 export function isAuthenticated(req: Request, deps: AuthDeps): boolean {
@@ -81,9 +83,28 @@ export function isAuthenticated(req: Request, deps: AuthDeps): boolean {
   return verifySessionToken(deps.getSecret(), cookies[SESSION_COOKIE]);
 }
 
+export function isLocalCliRequest(req: Request): boolean {
+  const addr = req.socket.remoteAddress ?? '';
+  const loopback = addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+  if (!loopback) return false;
+  if (req.headers['x-forwarded-for'] || req.headers['x-real-ip'] || req.headers['cf-connecting-ip']) return false;
+  const host = String(req.headers.host ?? '').split(':')[0]?.toLowerCase() ?? '';
+  return host === '127.0.0.1' || host === 'localhost';
+}
+
+export function isCliAuthenticated(req: Request, cliKey: string | null | undefined): boolean {
+  if (!cliKey || !isLocalCliRequest(req)) return false;
+  const provided = req.headers['x-deristaku-cli-key'];
+  if (typeof provided !== 'string') return false;
+  const a = Buffer.from(provided);
+  const b = Buffer.from(cliKey);
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
 export function requireAuth(deps: AuthDeps) {
   return (req: Request, res: Response, next: NextFunction): void => {
-    if (isAuthenticated(req, deps)) {
+    if (isAuthenticated(req, deps) || isCliAuthenticated(req, deps.cliKey)) {
       next();
       return;
     }

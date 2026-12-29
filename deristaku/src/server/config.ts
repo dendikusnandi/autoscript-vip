@@ -21,6 +21,7 @@ export interface Config {
   defaultZone: string;
   adminPasswordEnv: string | null;
   cookieSecure: boolean;
+  cliKey: string | null;
   webConfName: string;
   webRoot: string;
   subdomainZone: string;
@@ -72,6 +73,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     defaultZone: process.env.DERISTAKU_DEFAULT_ZONE ?? '',
     adminPasswordEnv: process.env.DERISTAKU_ADMIN_PASSWORD ?? null,
     cookieSecure: process.env.DERISTAKU_COOKIE_SECURE === '1',
+    cliKey: process.env.DERISTAKU_CLI_KEY?.trim() || null,
     webConfName: process.env.DERISTAKU_WEB_CONF_NAME ?? 'deristaku-web.conf',
     webRoot: process.env.DERISTAKU_WEB_ROOT ?? '/var/www/deristaku-web',
     subdomainZone: (process.env.DERISTAKU_SUBDOMAIN_ZONE ?? 'dendikusnandi.my.id').trim().toLowerCase(),

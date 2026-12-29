@@ -34,6 +34,7 @@ function readEnvFile() {
 const envFile = readEnvFile();
 const port = process.env.PORT || envFile.PORT || '8090';
 const adminPassword = process.env.DERISTAKU_ADMIN_PASSWORD || envFile.DERISTAKU_ADMIN_PASSWORD || '';
+const cliKey = process.env.DERISTAKU_CLI_KEY || envFile.DERISTAKU_CLI_KEY || '';
 const baseUrl = (process.env.DERISTAKU_API_URL || `http://127.0.0.1:${port}`).replace(/\/$/, '');
 
 const useColor = process.stdout.isTTY && !process.env.NO_COLOR;
@@ -88,13 +89,18 @@ async function login() {
   return rawCookie.split(';')[0];
 }
 
-async function api(cookie, method, path, payload) {
+async function acquireAuth() {
+  if (cliKey) return { 'x-deristaku-cli-key': cliKey };
+  return { Cookie: await login() };
+}
+
+async function api(authHeaders, method, path, payload) {
   let res;
   try {
     res = await fetch(`${baseUrl}/api${path}`, {
       method,
       headers: {
-        Cookie: cookie,
+        ...authHeaders,
         ...(payload ? { 'Content-Type': 'application/json' } : {}),
       },
       ...(payload ? { body: JSON.stringify(payload) } : {}),
@@ -156,10 +162,10 @@ async function main() {
     throw new ApiFailure('Sebutkan target yang akan dihapus: ID, fqdn, atau angka 5 digit.');
   }
 
-  const cookie = await login();
+  const auth = await acquireAuth();
 
   if (command === 'random') {
-    const body = await api(cookie, 'POST', '/subdomains', { kind: 'random' });
+    const body = await api(auth, 'POST', '/subdomains', { kind: 'random' });
     printCreated(body.data.subdomain);
     printWarnings(body.warnings);
     return;
@@ -168,20 +174,20 @@ async function main() {
   if (command === 'custom') {
     const label = args.slice(1).join(' ').trim();
     if (!label) throw new ApiFailure('Masukkan nama subdomain, contoh: subdomain.mjs custom vpnku');
-    const body = await api(cookie, 'POST', '/subdomains', { kind: 'custom', label });
+    const body = await api(auth, 'POST', '/subdomains', { kind: 'custom', label });
     printCreated(body.data.subdomain);
     printWarnings(body.warnings);
     return;
   }
 
   if (command === 'list') {
-    const body = await api(cookie, 'GET', '/subdomains');
+    const body = await api(auth, 'GET', '/subdomains');
     printList(body.data);
     return;
   }
 
   if (command === 'status') {
-    const body = await api(cookie, 'GET', '/subdomains');
+    const body = await api(auth, 'GET', '/subdomains');
     const s = body.data.status;
     console.log('');
     console.log(`  Domain            : ${bold(s.zone)}`);
@@ -194,7 +200,7 @@ async function main() {
 
   if (command === 'delete') {
     const target = args.slice(1).join(' ').trim().toLowerCase();
-    const body = await api(cookie, 'GET', '/subdomains');
+    const body = await api(auth, 'GET', '/subdomains');
     const list = body.data.subdomains;
     const found =
       list.find((s) => s.id === target) ||
@@ -202,7 +208,7 @@ async function main() {
       list.find((s) => s.number === target) ||
       list.find((s) => s.webFqdn === target || s.slowdnsFqdn === target);
     if (!found) throw new ApiFailure(`Subdomain "${target}" tidak ditemukan di daftar.`);
-    const removed = await api(cookie, 'DELETE', `/subdomains/${encodeURIComponent(found.id)}`);
+    const removed = await api(auth, 'DELETE', `/subdomains/${encodeURIComponent(found.id)}`);
     console.log(`${green('✔')} Subdomain ${bold(removed.data.removed.fqdn)} dihapus.`);
     printWarnings(removed.data.warnings);
     return;
