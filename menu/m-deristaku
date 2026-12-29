@@ -15,6 +15,7 @@ ENV_FILE="${DERISTAKU_ENV_FILE:-/etc/deristaku/deristaku.env}"
 SRC_DIR="/root/deristaku-src"
 APP_DIR="/opt/deristaku"
 SERVICE="deristaku"
+CF_TOKEN_FILE="/etc/deristaku/cf-token"
 
 env_val() {
     grep "^$1=" "$ENV_FILE" 2>/dev/null | head -1 | cut -d= -f2- || true
@@ -32,15 +33,51 @@ service_active() {
     systemctl is-active --quiet "$SERVICE" 2>/dev/null
 }
 
-token_state() {
-    local dbf tok
+db_cf_token() {
+    local dbf
     dbf="$(env_val DERISTAKU_DATA_DIR)"; dbf="${dbf:-/var/lib/deristaku}/db.json"
-    [ -f "$dbf" ] || { echo "Belum diatur"; return; }
-    tok="$(DB_FILE="$dbf" node -e '
+    [ -f "$dbf" ] || return 0
+    DB_FILE="$dbf" node -e '
       const fs = require("node:fs");
-      try { const db = JSON.parse(fs.readFileSync(process.env.DB_FILE, "utf8")); process.stdout.write((db.settings && db.settings.cfToken) ? "yes" : ""); } catch {}
-    ' 2>/dev/null || true)"
-    if [ "$tok" = "yes" ]; then echo "Terisi"; else echo "Belum diatur"; fi
+      try { const db = JSON.parse(fs.readFileSync(process.env.DB_FILE, "utf8")); process.stdout.write((db.settings && db.settings.cfToken) ? db.settings.cfToken : ""); } catch {}
+    ' 2>/dev/null || true
+}
+
+# Prioritas: token di panel (db.json) -> token tersimpan pra-install -> env
+stored_cf_token() {
+    local tok
+    tok="$(db_cf_token)"
+    [ -n "$tok" ] && { printf '%s' "$tok"; return 0; }
+    if [ -s "$CF_TOKEN_FILE" ]; then
+        tok="$(tr -d '[:space:]' <"$CF_TOKEN_FILE" 2>/dev/null || true)"
+        [ -n "$tok" ] && { printf '%s' "$tok"; return 0; }
+    fi
+    tok="$(printf '%s' "${CLOUDFLARE_API_TOKEN:-}" | tr -d '[:space:]')"
+    [ -n "$tok" ] && printf '%s' "$tok"
+}
+
+token_state() {
+    if [ -n "$(stored_cf_token)" ]; then echo "Terisi"; else echo "Belum diatur"; fi
+}
+
+save_cf_token_file() {
+    local tok="$1"
+    mkdir -p "$(dirname "$CF_TOKEN_FILE")"
+    ( umask 077; printf '%s\n' "$tok" >"$CF_TOKEN_FILE" )
+    chmod 600 "$CF_TOKEN_FILE" 2>/dev/null || true
+}
+
+verify_cf_token_api() {
+    local tok="$1" resp
+    [ -n "$tok" ] || return 1
+    resp="$(curl -fsS --max-time 20 -H "Authorization: Bearer $tok" https://api.cloudflare.com/client/v4/user/tokens/verify 2>/dev/null || true)"
+    printf '%s' "$resp" | grep -q '"success"[[:space:]]*:[[:space:]]*true'
+}
+
+mask_cf_token() {
+    local t="$1"
+    [ -n "$t" ] || { echo "-"; return; }
+    if [ "${#t}" -le 8 ]; then echo "••••••••"; else echo "••••••••${t: -4}"; fi
 }
 
 panel_url_text() {
@@ -253,14 +290,21 @@ install_update() {
     chmod +x "$SRC_DIR/deploy/install.sh" "$SRC_DIR/deploy/panel-config.sh" 2>/dev/null
 
     echo
+    local cf_tok
+    cf_tok="$(stored_cf_token)"
+    if [ -z "$cf_tok" ]; then
+        echo -e "  ${RED}Token Cloudflare belum diatur. Isi dulu lewat menu [7].${NC}"
+        pause_menu
+        return
+    fi
     if [ "$fresh" = "1" ]; then
         echo -e "  ${C}Memulai instalasi panel (1-3 menit)...${NC}"
         echo
-        PANEL_DOMAIN="$domain" DERISTAKU_ADMIN_PASSWORD="$pass" bash "$SRC_DIR/deploy/install.sh"
+        CLOUDFLARE_API_TOKEN="$cf_tok" PANEL_DOMAIN="$domain" DERISTAKU_ADMIN_PASSWORD="$pass" bash "$SRC_DIR/deploy/install.sh"
     else
         echo -e "  ${C}Memperbarui panel (env, password, dan data lama dipertahankan)...${NC}"
         echo
-        bash "$SRC_DIR/deploy/install.sh"
+        CLOUDFLARE_API_TOKEN="$cf_tok" bash "$SRC_DIR/deploy/install.sh"
     fi
     local rc=$?
     echo
@@ -268,7 +312,8 @@ install_update() {
         fw_open_specs "3000:4000" >/dev/null 2>&1 || true
         echo -e "  ${GREEN}✔ Panel Deristaku berhasil dipasang/diperbarui.${NC}"
         echo -e "  ${GRAY}Port 3000-4000 (TCP+UDP) sudah dibuka otomatis untuk aplikasi PM2.${NC}"
-        echo -e "  ${GRAY}Langkah berikutnya: atur Token Cloudflare di menu [7], lalu atur subdomain di menu [5].${NC}"
+        echo -e "  ${GRAY}Token Cloudflare sudah dipakai otomatis (DNS panel & token panel tersimpan).${NC}"
+        echo -e "  ${GRAY}Langkah berikutnya: atur subdomain panel di menu [5].${NC}"
     else
         echo -e "  ${RED}✘ Instalasi gagal (kode $rc). Cek: journalctl -u $SERVICE -n 50 --no-pager${NC}"
     fi
@@ -355,8 +400,129 @@ menu_subdomain() {
 }
 
 # ---------- 7. Token Cloudflare ----------
+panel_installed() {
+    [ -f "$ENV_FILE" ] && [ -n "$(panel_config_path)" ]
+}
+
+menu_cf_token_show() {
+    local tok
+    if panel_installed; then
+        run_config cf-token show
+        return
+    fi
+    tok="$(stored_cf_token)"
+    clear
+    echo
+    ui_top
+    ui_title "INFO TOKEN CLOUDFLARE"
+    ui_mid
+    ui_row "Status" "$([ -n "$tok" ] && echo "Terisi" || echo "Belum diatur")" "$([ -n "$tok" ] && echo "$GREEN" || echo "$YELLOW")"
+    ui_row "Token" "$(mask_cf_token "$tok")"
+    ui_row "Disimpan di" "$CF_TOKEN_FILE"
+    ui_text "  Token dipakai otomatis saat Install Panel (menu [1])."
+    ui_bot
+    pause_menu
+}
+
+menu_cf_token_reveal() {
+    local tok
+    tok="$(stored_cf_token)"
+    clear
+    echo
+    if [ -n "$tok" ]; then
+        ui_top
+        ui_title "TOKEN CLOUDFLARE (LENGKAP)"
+        ui_mid
+        ui_text "  Simpan baik-baik, jangan dibagikan."
+        ui_text "  $tok" "$GREEN"
+        ui_bot
+    else
+        echo -e "  ${YELLOW}!${NC} Token Cloudflare belum diatur."
+    fi
+    pause_menu
+}
+
+menu_cf_token_set() {
+    local tok
+    if panel_installed; then
+        run_config cf-token set
+        tok="$(db_cf_token)"
+        [ -n "$tok" ] && save_cf_token_file "$tok"
+        return
+    fi
+    clear
+    echo
+    ui_top
+    ui_title "SET TOKEN CLOUDFLARE"
+    ui_mid
+    ui_text "  Buat API Token di Cloudflare dengan izin Zone:Read + DNS:Edit."
+    ui_text "  Token disimpan di server dan dipakai otomatis saat Install Panel."
+    ui_bot
+    echo
+    read -r -s -p "  API Token Cloudflare: " tok; echo
+    tok="$(printf '%s' "$tok" | tr -d '[:space:]')"
+    if [ -z "$tok" ]; then
+        echo -e "  ${RED}✘ Token tidak boleh kosong.${NC}"
+        pause_menu
+        return
+    fi
+    echo -e "  ${C}Menguji token ke Cloudflare...${NC}"
+    if verify_cf_token_api "$tok"; then
+        save_cf_token_file "$tok"
+        echo -e "  ${GREEN}✔ Token Cloudflare aktif dan disimpan.${NC}"
+        echo -e "  ${GRAY}Fitur menu Deristaku sekarang terbuka. Lanjut Install Panel di menu [1].${NC}"
+    else
+        echo -e "  ${RED}✘ Token ditolak Cloudflare / tidak bisa terhubung. Pastikan token benar dan punya izin Zone:Read + DNS:Edit.${NC}"
+    fi
+    pause_menu
+}
+
+menu_cf_token_verify() {
+    local tok
+    if panel_installed; then
+        run_config cf-token verify
+        return
+    fi
+    tok="$(stored_cf_token)"
+    clear
+    echo
+    if [ -z "$tok" ]; then
+        echo -e "  ${YELLOW}!${NC} Token Cloudflare belum diatur."
+    elif verify_cf_token_api "$tok"; then
+        echo -e "  ${GREEN}✔${NC} Token Cloudflare aktif."
+    else
+        echo -e "  ${RED}✘${NC} Token Cloudflare ditolak / tidak bisa terhubung."
+    fi
+    pause_menu
+}
+
+menu_cf_token_delete() {
+    local ans
+    if panel_installed; then
+        run_config cf-token delete
+        rm -f "$CF_TOKEN_FILE"
+        return
+    fi
+    clear
+    echo
+    if [ ! -s "$CF_TOKEN_FILE" ] && [ -z "$(stored_cf_token)" ]; then
+        echo -e "  ${YELLOW}!${NC} Token Cloudflare memang belum diatur."
+        pause_menu
+        return
+    fi
+    read -r -p "  Hapus token Cloudflare tersimpan? (y/N): " ans || ans=""
+    case "$ans" in
+        y | Y)
+            rm -f "$CF_TOKEN_FILE"
+            echo -e "  ${GREEN}✔${NC} Token dihapus."
+            ;;
+        *) echo -e "  Dibatalkan." ;;
+    esac
+    pause_menu
+}
+
 menu_cf_token() {
-    local cfg
+    local opt
     while true; do
         clear
         echo
@@ -364,6 +530,7 @@ menu_cf_token() {
         ui_title "TOKEN CLOUDFLARE"
         ui_mid
         ui_row "Status token" "$(token_state)" "$([ "$(token_state)" = "Terisi" ] && echo "$GREEN" || echo "$YELLOW")"
+        ui_text "  Token wajib diisi dulu; setelah itu fitur menu Deristaku terbuka."
         ui_text "  Token dipakai untuk daftar domain & DNS otomatis."
         ui_bot
         echo
@@ -375,33 +542,12 @@ menu_cf_token() {
         echo -e "  ${C}[0]${NC} Kembali"
         echo
         read -p "  Pilih menu [ 0 - 5 ] ❱❱❱ " opt || return 0
-        cfg="$(panel_config_path)"
         case "$opt" in
-            1) run_config cf-token show ;;
-            2)
-                clear
-                echo
-                if [ -z "$cfg" ]; then
-                    echo -e "  ${YELLOW}!${NC} Panel Deristaku belum terpasang."
-                else
-                    local t
-                    t="$(bash "$cfg" cf-token reveal 2>/dev/null || true)"
-                    if [ -n "$t" ]; then
-                        ui_top
-                        ui_title "TOKEN CLOUDFLARE (LENGKAP)"
-                        ui_mid
-                        ui_text "  Simpan baik-baik, jangan dibagikan."
-                        ui_text "  $t" "$GREEN"
-                        ui_bot
-                    else
-                        echo -e "  ${YELLOW}!${NC} Token Cloudflare belum diatur."
-                    fi
-                fi
-                pause_menu
-                ;;
-            3) run_config cf-token set ;;
-            4) run_config cf-token verify ;;
-            5) run_config cf-token delete ;;
+            1) menu_cf_token_show ;;
+            2) menu_cf_token_reveal ;;
+            3) menu_cf_token_set ;;
+            4) menu_cf_token_verify ;;
+            5) menu_cf_token_delete ;;
             0 | x | X) return 0 ;;
             *) ;;
         esac
@@ -560,43 +706,67 @@ draw_menu() {
     ui_row "Token CF" "$tok" "$tok_color"
     ui_bot
     echo
-    echo -e "  ${BOLD}  PENGATURAN PANEL${NC}"
-    echo
-    echo -e "  ${C}[1]${NC} Install / Update Panel"
-    echo -e "  ${C}[2]${NC} Restart Panel"
-    if service_active; then
-        echo -e "  ${C}[3]${NC} Stop Panel"
+    if [ "$tok" = "Terisi" ]; then
+        echo -e "  ${BOLD}  PENGATURAN PANEL${NC}"
+        echo
+        echo -e "  ${C}[1]${NC} Install / Update Panel"
+        echo -e "  ${C}[2]${NC} Restart Panel"
+        if service_active; then
+            echo -e "  ${C}[3]${NC} Stop Panel"
+        else
+            echo -e "  ${C}[3]${NC} Start Panel"
+        fi
+        echo -e "  ${C}[4]${NC} Status Panel"
+        echo -e "  ${C}[5]${NC} Subdomain / Domain Panel"
+        echo -e "  ${C}[6]${NC} Password Admin"
+        echo -e "  ${C}[7]${NC} Token Cloudflare"
+        echo -e "  ${C}[8]${NC} Log Panel"
+        echo -e "  ${C}[9]${NC} Cek IP VPS, Port & Layanan"
+        echo -e "  ${C}[10]${NC} Buka Port 3000-4000 / Port Custom"
+        echo -e "  ${C}[0]${NC} Kembali ke Menu Utama"
+        echo
+        echo -e "  ${GRAY}Kelola PM2, port & subdomain aplikasi lewat panel web.${NC}"
     else
-        echo -e "  ${C}[3]${NC} Start Panel"
+        echo -e "  ${RED}${BOLD}  API KEY CLOUDFLARE WAJIB DIISI DULU${NC}"
+        echo
+        echo -e "  ${YELLOW}  Masukkan API key Cloudflare di menu [7] terlebih dahulu.${NC}"
+        echo -e "  ${YELLOW}  Setelah token aktif, semua fitur menu Deristaku terbuka.${NC}"
+        echo
+        echo -e "  ${C}[7]${NC} Token Cloudflare ${YELLOW}(wajib)${NC}"
+        echo -e "  ${C}[0]${NC} Kembali ke Menu Utama"
     fi
-    echo -e "  ${C}[4]${NC} Status Panel"
-    echo -e "  ${C}[5]${NC} Subdomain / Domain Panel"
-    echo -e "  ${C}[6]${NC} Password Admin"
-    echo -e "  ${C}[7]${NC} Token Cloudflare"
-    echo -e "  ${C}[8]${NC} Log Panel"
-    echo -e "  ${C}[9]${NC} Cek IP VPS, Port & Layanan"
-    echo -e "  ${C}[10]${NC} Buka Port 3000-4000 / Port Custom"
-    echo -e "  ${C}[0]${NC} Kembali ke Menu Utama"
-    echo
-    echo -e "  ${GRAY}Kelola PM2, port & subdomain aplikasi lewat panel web.${NC}"
     echo
 }
 
 while true; do
     draw_menu
-    read -p "  Pilih menu [ 0 - 10 ] ❱❱❱ " opt || exit 0
+    if [ "$(token_state)" = "Terisi" ]; then
+        read -p "  Pilih menu [ 0 - 10 ] ❱❱❱ " opt || exit 0
+    else
+        read -p "  Pilih menu [ 0 / 7 ] ❱❱❱ " opt || exit 0
+    fi
     case "$opt" in
-        1) install_update ;;
-        2) restart_panel ;;
-        3) toggle_panel ;;
-        4) run_config status ;;
-        5) menu_subdomain ;;
-        6) run_config set-password ;;
         7) menu_cf_token ;;
-        8) menu_logs ;;
-        9) run_config check ;;
-        10) menu_ports ;;
         0 | 00 | x | X) back_to_main ;;
-        *) ;;
+        *)
+            if [ "$(token_state)" != "Terisi" ]; then
+                echo
+                echo -e "  ${RED}✘ API key Cloudflare belum diisi. Masukkan dulu lewat menu [7].${NC}"
+                pause_menu
+                continue
+            fi
+            case "$opt" in
+                1) install_update ;;
+                2) restart_panel ;;
+                3) toggle_panel ;;
+                4) run_config status ;;
+                5) menu_subdomain ;;
+                6) run_config set-password ;;
+                8) menu_logs ;;
+                9) run_config check ;;
+                10) menu_ports ;;
+                *) ;;
+            esac
+            ;;
     esac
 done

@@ -3,7 +3,16 @@ import type { Pm2FileContent, Pm2FileEntry } from '../../../src/shared/types';
 import { api, ApiError } from '../api';
 
 const FILE_ACCEPT =
-  '.js,.mjs,.cjs,.jsx,.ts,.mts,.cts,.tsx,.py,.json,.sh,.bash,.txt,.yml,.yaml,.toml,.ini,.conf,.cfg,.csv,.md';
+  '.js,.mjs,.cjs,.jsx,.ts,.mts,.cts,.tsx,.vue,.svelte,.py,.rb,.php,.go,.rs,.java,.kt,.c,.h,.cpp,.hpp,.cs,.lua,.json,.jsonc,.sh,.bash,.zsh,.fish,.bat,.ps1,.txt,.md,.yml,.yaml,.toml,.ini,.conf,.cfg,.properties,.csv,.tsv,.html,.htm,.css,.scss,.sass,.less,.xml,.svg,.map,.log,.lock,.sql,.graphql,.gql,.proto,.prisma,.ejs,.hbs,.pug,.twig,.tpl,.service,.env,.example,.sample';
+
+function joinRel(dir: string, rel: string): string {
+  return dir ? `${dir}/${rel}` : rel;
+}
+
+function joinPath(base: string, rel: string): string {
+  const clean = base.replace(/\/+$/, '');
+  return rel ? `${clean}/${rel}` : clean;
+}
 
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -26,79 +35,122 @@ function readFileAsBase64(file: File): Promise<string> {
 
 interface UploadProps {
   cwd: string;
+  subdir?: string;
   onUploaded: (rel: string, detectedPort: number | null) => void;
 }
 
-export function Pm2FileUpload({ cwd, onUploaded }: UploadProps) {
-  const inputRef = useRef<HTMLInputElement>(null);
+export function Pm2FileUpload({ cwd, subdir = '', onUploaded }: UploadProps) {
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
   const [overwrite, setOverwrite] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState('');
   const [message, setMessage] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
 
-  async function handlePick(event: ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(event.target.files ?? []);
-    event.target.value = '';
-    if (files.length === 0) return;
+  useEffect(() => {
+    const el = folderInputRef.current;
+    if (el) {
+      el.setAttribute('webkitdirectory', '');
+      el.setAttribute('directory', '');
+    }
+  }, []);
+
+  async function uploadMany(items: { file: File; rel: string }[]) {
+    if (items.length === 0) return;
     if (!cwd.trim()) {
       setMessage({ type: 'error', text: 'Isi/pilih folder tujuan dulu sebelum upload.' });
       return;
     }
     setBusy(true);
     setMessage(null);
+    let ok = 0;
     let last: { rel: string; port: number | null } | null = null;
+    const failures: string[] = [];
     try {
-      for (const file of files) {
-        const contentBase64 = await readFileAsBase64(file);
-        const saved = await api.uploadPm2File({
-          path: cwd.trim(),
-          filename: file.name,
-          contentBase64,
-          overwrite,
-        });
-        last = { rel: saved.rel, port: saved.detectedPort };
+      for (const [i, item] of items.entries()) {
+        setProgress(`Upload ${i + 1}/${items.length}: ${item.rel}`);
+        try {
+          const contentBase64 = await readFileAsBase64(item.file);
+          const saved = await api.uploadPm2File({
+            path: cwd.trim(),
+            filename: joinRel(subdir, item.rel),
+            contentBase64,
+            overwrite,
+          });
+          ok += 1;
+          last = { rel: saved.rel, port: saved.detectedPort };
+        } catch (err) {
+          failures.push(`${item.rel}: ${err instanceof ApiError ? err.message : 'gagal'}`);
+        }
       }
-      if (last) {
-        onUploaded(last.rel, last.port);
+      if (last) onUploaded(last.rel, last.port);
+      if (ok > 0 && failures.length === 0) {
         setMessage({
           type: 'ok',
           text:
-            `Berhasil upload ${files.length} file ke folder ini.` +
-            (last.port ? ` Port terdeteksi dari ${last.rel}: ${last.port}.` : ''),
+            `Berhasil upload ${ok} file ke ${subdir ? `folder ${subdir}` : 'folder ini'}.` +
+            (last?.port ? ` Port terdeteksi dari ${last.rel}: ${last.port}.` : ''),
         });
+      } else if (ok > 0) {
+        setMessage({
+          type: 'error',
+          text: `${ok} file berhasil, ${failures.length} gagal. Contoh: ${failures.slice(0, 3).join('; ')}`,
+        });
+      } else {
+        setMessage({ type: 'error', text: `Gagal upload: ${failures.slice(0, 3).join('; ')}` });
       }
-    } catch (err) {
-      setMessage({ type: 'error', text: err instanceof ApiError ? err.message : 'Gagal upload file.' });
     } finally {
       setBusy(false);
+      setProgress('');
     }
+  }
+
+  function handlePick(event: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.target.files ?? []);
+    event.target.value = '';
+    void uploadMany(files.map((file) => ({ file, rel: file.name })));
+  }
+
+  function handlePickFolder(event: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.target.files ?? []);
+    event.target.value = '';
+    void uploadMany(
+      files.map((file) => {
+        const raw = (file.webkitRelativePath || file.name).replace(/\\/g, '/');
+        return { file, rel: raw };
+      }),
+    );
   }
 
   return (
     <div className="file-upload-box">
-      <input
-        ref={inputRef}
-        type="file"
-        accept={FILE_ACCEPT}
-        multiple
-        hidden
-        onChange={(e) => void handlePick(e)}
-      />
+      <input ref={fileInputRef} type="file" accept={FILE_ACCEPT} multiple hidden onChange={handlePick} />
+      <input ref={folderInputRef} type="file" multiple hidden onChange={handlePickFolder} />
       <div className="file-upload-row">
         <button
           type="button"
           className="btn btn-ghost"
           disabled={!cwd.trim() || busy}
-          onClick={() => inputRef.current?.click()}
+          onClick={() => fileInputRef.current?.click()}
         >
           {busy ? <span className="spinner" /> : null}
-          Upload file ke folder ini
+          {subdir ? `Upload file ke ${subdir}` : 'Upload file ke folder ini'}
+        </button>
+        <button
+          type="button"
+          className="btn btn-ghost"
+          disabled={!cwd.trim() || busy}
+          onClick={() => folderInputRef.current?.click()}
+        >
+          Upload folder dari perangkat
         </button>
         <label className="check-inline">
           <input type="checkbox" checked={overwrite} onChange={(e) => setOverwrite(e.target.checked)} />
           Timpa jika sudah ada
         </label>
-        <span className="field-hint">File .js/.ts/.py/.json/.sh/.env, maksimal 2 MB.</span>
+        <span className="field-hint">File teks/script, maks. 2 MB per file.</span>
       </div>
+      {busy && progress ? <p className="field-hint">{progress}</p> : null}
       {message ? (
         <div className={`banner ${message.type === 'ok' ? 'success' : 'error'}`} role={message.type === 'ok' ? 'status' : 'alert'}>
           <span>{message.text}</span>
@@ -125,6 +177,7 @@ interface EditorState {
 }
 
 export function Pm2FileManager({ cwd, selectedScript, onPickScript, onChanged }: ManagerProps) {
+  const [subRel, setSubRel] = useState('');
   const [files, setFiles] = useState<Pm2FileEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -133,38 +186,81 @@ export function Pm2FileManager({ cwd, selectedScript, onPickScript, onChanged }:
   const [saveNote, setSaveNote] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [folderName, setFolderName] = useState<string | null>(null);
+  const [creatingFolder, setCreatingFolder] = useState(false);
+
+  const baseCwd = cwd.trim();
+
+  useEffect(() => {
+    setSubRel('');
+    setEditor(null);
+    setDeleteTarget(null);
+    setFolderName(null);
+    setSaveNote(null);
+  }, [baseCwd]);
 
   const refresh = useCallback(async () => {
-    if (!cwd.trim()) {
+    if (!baseCwd) {
       setFiles([]);
       return;
     }
     setLoading(true);
     setError(null);
     try {
-      const result = await api.pm2Files(cwd.trim());
+      const result = await api.pm2Files(subRel ? joinPath(baseCwd, subRel) : baseCwd);
       setFiles(result.files);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Gagal memuat daftar file.');
     } finally {
       setLoading(false);
     }
-  }, [cwd]);
+  }, [baseCwd, subRel]);
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
 
+  function relOf(name: string): string {
+    return subRel ? `${subRel}/${name}` : name;
+  }
+
+  function openFolder(name: string) {
+    setEditor(null);
+    setDeleteTarget(null);
+    setFolderName(null);
+    setSaveNote(null);
+    setError(null);
+    setSubRel((prev) => (prev ? `${prev}/${name}` : name));
+  }
+
+  function goToBreadcrumb(index: number) {
+    const parts = subRel.split('/').filter(Boolean);
+    setEditor(null);
+    setDeleteTarget(null);
+    setFolderName(null);
+    setSaveNote(null);
+    setError(null);
+    setSubRel(parts.slice(0, index).join('/'));
+  }
+
   function startCreate() {
     setSaveNote(null);
-    setEditor({ mode: 'create', rel: '', name: '', content: '', language: 'text', detectedPort: null });
+    setFolderName(null);
+    setEditor({
+      mode: 'create',
+      rel: subRel ? `${subRel}/` : '',
+      name: '',
+      content: '',
+      language: 'text',
+      detectedPort: null,
+    });
   }
 
   async function startEdit(name: string) {
     setSaveNote(null);
     setError(null);
     try {
-      const file = await api.readPm2File(cwd.trim(), name);
+      const file = await api.readPm2File(baseCwd, relOf(name));
       setEditor({
         mode: 'edit',
         rel: file.rel,
@@ -178,8 +274,33 @@ export function Pm2FileManager({ cwd, selectedScript, onPickScript, onChanged }:
     }
   }
 
+  async function handleCreateFolder() {
+    const name = (folderName ?? '').trim();
+    if (!baseCwd) return;
+    if (!name) {
+      setError('Nama folder wajib diisi.');
+      return;
+    }
+    if (name.includes('/') || name.includes('\\')) {
+      setError('Nama folder tidak boleh mengandung / atau \\');
+      return;
+    }
+    setCreatingFolder(true);
+    setError(null);
+    try {
+      await api.createPm2Folder(baseCwd, relOf(name));
+      setFolderName(null);
+      await refresh();
+      onChanged();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Gagal membuat folder.');
+    } finally {
+      setCreatingFolder(false);
+    }
+  }
+
   async function handleSave(pickAfter: boolean) {
-    if (!editor || !cwd.trim()) return;
+    if (!editor || !baseCwd) return;
     const rel = editor.rel.trim() || editor.name.trim();
     if (!rel) {
       setSaveNote({ type: 'error', text: 'Nama file wajib diisi (mis. index.js atau bot.py).' });
@@ -190,8 +311,8 @@ export function Pm2FileManager({ cwd, selectedScript, onPickScript, onChanged }:
     try {
       const saved =
         editor.mode === 'create'
-          ? await api.createPm2File({ path: cwd.trim(), file: rel, content: editor.content })
-          : await api.updatePm2File({ path: cwd.trim(), file: rel, content: editor.content });
+          ? await api.createPm2File({ path: baseCwd, file: rel, content: editor.content })
+          : await api.updatePm2File({ path: baseCwd, file: rel, content: editor.content });
       setSaveNote({
         type: 'ok',
         text: saved.detectedPort
@@ -218,44 +339,118 @@ export function Pm2FileManager({ cwd, selectedScript, onPickScript, onChanged }:
   }
 
   async function confirmDelete() {
-    if (!deleteTarget || !cwd.trim()) return;
+    if (!deleteTarget || !baseCwd) return;
     setDeleting(true);
     setError(null);
     try {
-      await api.deletePm2File(cwd.trim(), deleteTarget);
+      await api.deletePm2File(baseCwd, deleteTarget);
       if (editor?.rel === deleteTarget) setEditor(null);
       setDeleteTarget(null);
       await refresh();
       onChanged();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Gagal menghapus file.');
+      setError(err instanceof ApiError ? err.message : 'Gagal menghapus.');
     } finally {
       setDeleting(false);
     }
   }
 
-  if (!cwd.trim()) return null;
+  if (!baseCwd) return null;
+
+  const crumbs = subRel.split('/').filter(Boolean);
+  const rootName = baseCwd.split('/').filter(Boolean).pop() ?? '/';
 
   return (
     <div className="file-manager">
       <div className="file-manager-head">
         <div>
-          <span className="field-label">Kelola file di folder ini (upload / buat / edit / hapus)</span>
+          <span className="field-label">Kelola file di folder ini (upload file/folder, buat folder/file, edit, hapus)</span>
           <p className="field-hint">
             Ubah port atau isi file langsung di sini, lalu simpan — deteksi port dan paket diperiksa ulang otomatis.
           </p>
         </div>
-        <button type="button" className="btn btn-ghost" onClick={startCreate} disabled={saving}>
-          + File baru
-        </button>
+        <div className="file-actions">
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={() => {
+              setEditor(null);
+              setSaveNote(null);
+              setFolderName((prev) => (prev === null ? '' : null));
+            }}
+            disabled={creatingFolder || saving}
+          >
+            + Folder baru
+          </button>
+          <button type="button" className="btn btn-ghost" onClick={startCreate} disabled={saving}>
+            + File baru
+          </button>
+        </div>
       </div>
+
+      {folderName !== null ? (
+        <div className="file-editor-head">
+          <label className="field-inline">
+            <span className="field-hint">Nama folder{subRel ? ` di ${subRel}` : ''}</span>
+            <input
+              className="input mono"
+              value={folderName}
+              onChange={(e) => setFolderName(e.target.value)}
+              placeholder="assets"
+              autoComplete="off"
+            />
+          </label>
+          <div className="file-actions">
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => void handleCreateFolder()}
+              disabled={creatingFolder}
+            >
+              {creatingFolder ? <span className="spinner" /> : null}
+              Buat folder
+            </button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setFolderName(null)} disabled={creatingFolder}>
+              Batal
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      <div className="file-breadcrumb">
+        <button type="button" className="btn btn-ghost btn-sm mono" onClick={() => goToBreadcrumb(0)} disabled={crumbs.length === 0}>
+          {rootName}
+        </button>
+        {crumbs.map((part, idx) => (
+          <span key={`${part}-${idx}`} className="file-breadcrumb-part">
+            <span className="field-hint">/</span>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm mono"
+              onClick={() => goToBreadcrumb(idx + 1)}
+              disabled={idx === crumbs.length - 1}
+            >
+              {part}
+            </button>
+          </span>
+        ))}
+      </div>
+
+      <Pm2FileUpload
+        cwd={baseCwd}
+        subdir={subRel}
+        onUploaded={() => {
+          void refresh();
+          onChanged();
+        }}
+      />
 
       {editor ? (
         <div className="file-editor">
           <div className="file-editor-head">
             {editor.mode === 'create' ? (
               <label className="field-inline">
-                <span className="field-hint">Nama file</span>
+                <span className="field-hint">Nama file (boleh dengan subfolder, mis. src/index.js)</span>
                 <input
                   className="input mono"
                   value={editor.rel}
@@ -310,7 +505,7 @@ export function Pm2FileManager({ cwd, selectedScript, onPickScript, onChanged }:
 
       {deleteTarget ? (
         <div className="banner error file-delete-confirm" role="alert">
-          <span>Hapus file {deleteTarget}? Tindakan ini tidak bisa dibatalkan.</span>
+          <span>Hapus {deleteTarget}? Folder hanya bisa dihapus bila kosong. Tindakan ini tidak bisa dibatalkan.</span>
           <div className="file-actions">
             <button type="button" className="btn btn-danger btn-sm" onClick={() => void confirmDelete()} disabled={deleting}>
               Ya, hapus
@@ -328,29 +523,47 @@ export function Pm2FileManager({ cwd, selectedScript, onPickScript, onChanged }:
             <span className="spinner" /> Memuat daftar file...
           </p>
         ) : files.length === 0 ? (
-          <p className="field-hint">Belum ada file teks/script di folder ini. Upload atau buat file baru.</p>
+          <p className="field-hint">Belum ada file/folder di folder ini. Upload atau buat folder/file baru.</p>
         ) : (
-          files.map((file) => (
-            <div key={file.name} className={`file-row ${selectedScript === file.name ? 'selected' : ''}`}>
-              <div className="file-meta">
-                <strong className="mono">{file.name}</strong>
-                <span className="field-hint">
-                  {formatSize(file.size)} · {new Date(file.modifiedAt).toLocaleDateString('id-ID')}
-                </span>
+          files.map((file) => {
+            const rel = relOf(file.name);
+            return (
+              <div key={rel} className={`file-row ${selectedScript === rel ? 'selected' : ''}`}>
+                <div className="file-meta">
+                  <strong className="mono">{file.kind === 'dir' ? `${file.name}/` : file.name}</strong>
+                  <span className="field-hint">
+                    {file.kind === 'dir'
+                      ? 'Folder'
+                      : `${formatSize(file.size)} · ${new Date(file.modifiedAt).toLocaleDateString('id-ID')}`}
+                  </span>
+                </div>
+                <div className="file-actions">
+                  {file.kind === 'dir' ? (
+                    <>
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => openFolder(file.name)}>
+                        Buka
+                      </button>
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDeleteTarget(rel)}>
+                        Hapus
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => onPickScript(rel)}>
+                        Pakai
+                      </button>
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => void startEdit(file.name)}>
+                        Edit
+                      </button>
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDeleteTarget(rel)}>
+                        Hapus
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
-              <div className="file-actions">
-                <button type="button" className="btn btn-ghost btn-sm" onClick={() => onPickScript(file.name)}>
-                  Pakai
-                </button>
-                <button type="button" className="btn btn-ghost btn-sm" onClick={() => void startEdit(file.name)}>
-                  Edit
-                </button>
-                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDeleteTarget(file.name)}>
-                  Hapus
-                </button>
-              </div>
-            </div>
-          ))
+            );
+          })
         )}
       </div>
     </div>

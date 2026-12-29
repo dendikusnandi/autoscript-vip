@@ -317,6 +317,7 @@ export type Pm2FileLanguage = 'javascript' | 'typescript' | 'python' | 'json' | 
 
 export interface Pm2FileEntry {
   name: string;
+  kind: 'file' | 'dir';
   size: number;
   modifiedAt: string;
 }

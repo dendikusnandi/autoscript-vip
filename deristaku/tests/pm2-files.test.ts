@@ -142,6 +142,7 @@ describe('Panel file PM2: autentikasi & CRUD', () => {
       ['POST', '/api/pm2/file'],
       ['PUT', '/api/pm2/file'],
       ['DELETE', `/api/pm2/file?path=${encodeURIComponent(ctx.appDir)}&file=index.js`],
+      ['POST', '/api/pm2/folder'],
       ['POST', '/api/pm2/upload'],
     ] as const) {
       const res = await call(method, route, method === 'GET' || method === 'DELETE' ? undefined : {}, { cookie: null });
@@ -296,6 +297,85 @@ describe('Panel file PM2: autentikasi & CRUD', () => {
     });
     assert.ok(res.status === 400 || res.status === 404);
     assert.equal(fs.existsSync(path.join(ctx.otherDir, 'bocor.js')), false);
+  });
+
+  it('membuat folder baru, menolak duplikat & traversal, lalu menghapus folder kosong', async () => {
+    const created = await call<{ rel: string }>('POST', '/api/pm2/folder', { path: ctx.appDir, folder: 'assets' });
+    assert.equal(created.status, 201);
+    assert.equal(created.json.data?.rel, 'assets');
+    assert.equal(fs.statSync(path.join(ctx.appDir, 'assets')).isDirectory(), true);
+
+    const dup = await call('POST', '/api/pm2/folder', { path: ctx.appDir, folder: 'assets' });
+    assert.equal(dup.status, 409);
+
+    const traversal = await call('POST', '/api/pm2/folder', { path: ctx.appDir, folder: '../luar' });
+    assert.equal(traversal.status, 400);
+    const badName = await call('POST', '/api/pm2/folder', { path: ctx.appDir, folder: 'a b' });
+    assert.equal(badName.status, 400);
+
+    const nested = await call<{ rel: string }>('POST', '/api/pm2/folder', { path: ctx.appDir, folder: 'assets/img' });
+    assert.equal(nested.status, 201);
+    assert.equal(fs.statSync(path.join(ctx.appDir, 'assets', 'img')).isDirectory(), true);
+
+    const nonEmpty = await call('DELETE', `/api/pm2/file?path=${encodeURIComponent(ctx.appDir)}&file=assets`);
+    assert.equal(nonEmpty.status, 400);
+
+    const removed = await call('DELETE', `/api/pm2/file?path=${encodeURIComponent(ctx.appDir)}&file=assets/img`);
+    assert.equal(removed.status, 200);
+    const removedParent = await call('DELETE', `/api/pm2/file?path=${encodeURIComponent(ctx.appDir)}&file=assets`);
+    assert.equal(removedParent.status, 200);
+    assert.equal(fs.existsSync(path.join(ctx.appDir, 'assets')), false);
+  });
+
+  it('mendukung subfolder: buat file, upload, daftar folder, lalu baca dari subfolder', async () => {
+    const created = await call<Pm2FileWriteResult>('POST', '/api/pm2/file', {
+      path: ctx.appDir,
+      file: 'src/app.js',
+      content: 'app.listen(3444);\n',
+    });
+    assert.equal(created.status, 201);
+    assert.equal(created.json.data?.rel, 'src/app.js');
+    assert.equal(created.json.data?.detectedPort, 3444);
+
+    const upload = await call<Pm2FileWriteResult>('POST', '/api/pm2/upload', {
+      path: ctx.appDir,
+      filename: 'src/sub/worker.js',
+      contentBase64: Buffer.from('console.log("sub");\n').toString('base64'),
+    });
+    assert.equal(upload.status, 201);
+    assert.equal(upload.json.data?.rel, 'src/sub/worker.js');
+    assert.equal(fs.existsSync(path.join(ctx.appDir, 'src', 'sub', 'worker.js')), true);
+
+    const rootList = await call<{ path: string; files: Pm2FileEntry[] }>(
+      'GET',
+      `/api/pm2/files?path=${encodeURIComponent(ctx.appDir)}`,
+    );
+    assert.equal(rootList.status, 200);
+    const rootDir = (rootList.json.data?.files ?? []).find((f) => f.name === 'src');
+    assert.equal(rootDir?.kind, 'dir');
+
+    const subList = await call<{ path: string; files: Pm2FileEntry[] }>(
+      'GET',
+      `/api/pm2/files?path=${encodeURIComponent(path.join(ctx.appDir, 'src'))}`,
+    );
+    assert.equal(subList.status, 200);
+    const names = (subList.json.data?.files ?? []).map((f) => f.name);
+    assert.ok(names.includes('app.js'));
+    assert.ok(names.includes('sub'));
+
+    const read = await call<Pm2FileContent>(
+      'GET',
+      `/api/pm2/file?path=${encodeURIComponent(ctx.appDir)}&file=src/app.js`,
+    );
+    assert.equal(read.status, 200);
+    assert.equal(read.json.data?.detectedPort, 3444);
+
+    const uploadTraversal = await call('POST', '/api/pm2/upload', {
+      path: ctx.appDir,
+      filename: '../bocor.js',
+      contentBase64: Buffer.from('x').toString('base64'),
+    });
+    assert.equal(uploadTraversal.status, 400);
   });
 });
 

@@ -3221,6 +3221,19 @@ button.chip:disabled {
   gap: 10px;
 }
 
+.file-breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.file-breadcrumb-part {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .file-editor {
   display: flex;
   flex-direction: column;

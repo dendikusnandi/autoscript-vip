@@ -22,6 +22,7 @@ import { Pm2Error, Pm2Service } from './pm2.js';
 import {
   Pm2FileError,
   createPm2File,
+  createPm2Folder,
   deletePm2File,
   listPm2Files,
   readPm2File,
@@ -624,6 +625,22 @@ export function createApp(opts: AppOptions): express.Express {
           path: typeof body.path === 'string' ? body.path : undefined,
           file: typeof body.file === 'string' ? body.file : undefined,
           content: typeof body.content === 'string' ? body.content : undefined,
+        });
+        res.status(201).json({ ok: true, data: created });
+      } catch (err) {
+        handlePm2FileError(res, err);
+      }
+    }),
+  );
+
+  authed.post(
+    '/pm2/folder',
+    wrap((req, res) => {
+      try {
+        const body = (req.body ?? {}) as { path?: unknown; folder?: unknown };
+        const created = createPm2Folder({
+          path: typeof body.path === 'string' ? body.path : undefined,
+          folder: typeof body.folder === 'string' ? body.folder : undefined,
         });
         res.status(201).json({ ok: true, data: created });
       } catch (err) {

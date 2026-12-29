@@ -134,6 +134,10 @@ export const api = {
     ),
   createPm2File: (input: Pm2FileWriteInput) =>
     request<Pm2FileWriteResult>('/pm2/file', { method: 'POST', body: input }).then((r) => r.data),
+  createPm2Folder: (path: string, folder: string) =>
+    request<{ path: string; rel: string; name: string }>('/pm2/folder', { method: 'POST', body: { path, folder } }).then(
+      (r) => r.data,
+    ),
   updatePm2File: (input: Pm2FileWriteInput) =>
     request<Pm2FileWriteResult>('/pm2/file', { method: 'PUT', body: input }).then((r) => r.data),
   deletePm2File: (path: string, file: string) =>

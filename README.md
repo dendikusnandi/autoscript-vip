@@ -75,13 +75,13 @@ Mohon baca sampai selesai sebelum melakukan instalasi!
 Login ke VPS Anda sebagai **root** (`sudo -i`), lalu salin dan jalankan kode berikut:
 
 ```bash
-apt update -y && apt install -y wget curl ca-certificates && wget -q https://raw.githubusercontent.com/dendikusnandi/autoscript-vip/main/setup.sh && chmod +x setup.sh && ./setup.sh
+apt update -y && apt install -y wget curl ca-certificates && wget -qO setup.sh https://raw.githubusercontent.com/dendikusnandi/autoscript-vip/main/setup.sh && chmod +x setup.sh && ./setup.sh
 ```
 
-> ✅ Di awal, pilih jenis subdomain lalu tunggu proses selesai hingga VPS reboot otomatis:
-> - **`[1] Masukkan subdomain sendiri`** — ketik domain/subdomain yang sudah mengarah ke VPS (contoh: `sg1.domain.com`), sama seperti sebelumnya.
-> - **`[2] Subdomain random`** — tanpa input apa pun (token Cloudflare sudah ditangani server), otomatis membuat `free-XXXXX.dendikusnandi.my.id` (A abu-abu/DNS only, TTL 5 menit), `dns.free-XXXXX.dendikusnandi.my.id` (SlowDNS), `webXXXXX.dendikusnandi.my.id` (Web Deristaku, proxied), dan mapping-nya di panel.
-> ✅ Panel **Deristaku** (menunya juga) otomatis terpasang di akhir `setup.sh` — panel di port `8090`, nginx `2052/2053`, subdomain default `deristaku.<domain>`. Kalau panel sudah pernah terpasang, langkah ini dilewati sehingga data & password lama tetap aman. Setelah instalasi, cukup isi API token Cloudflare lewat menu **[21] DERISTAKU** → `[7] Token Cloudflare` dan ganti password lewat `[6] Password Admin` (atau langsung di panel web).
+> ✅ Di awal, pilih jenis subdomain lalu tunggu proses selesai hingga VPS reboot otomatis. Semua proses install berjalan di belakang; tampilan hanya menampilkan nama langkah + timer:
+> - **`[1] Masukkan subdomain sendiri`** — ketik domain/subdomain yang sudah mengarah ke VPS (contoh: `sg1.domain.com`), sama seperti sebelumnya (pointing DNS manual).
+> - **`[2] Subdomain random`** — tanpa input apa pun (token Cloudflare sudah ditangani server), otomatis membuat `free-XXXXX.dendikusnandi.my.id` (A abu-abu/DNS only, TTL 5 menit) dan `dns.free-XXXXX.dendikusnandi.my.id` (SlowDNS). Tidak membuat Web Deristaku.
+> ✅ Panel **Deristaku** & **Web Deristaku** tidak dipasang otomatis oleh `setup.sh`. Pasang lewat menu **[21] DERISTAKU** → `[1] Install / Update Panel` (panel di port `8090`, nginx `2052/2053`). Menu 21 terkunci sampai API key Cloudflare diisi lewat `[7] Token Cloudflare` — setelah itu semua fitur menu terbuka.
 > ✅ Setelah instalasi selesai, file sisa pemasangan (`setup.sh`, source panel/skrip sementara) otomatis dihapus dari `/root` supaya VPS tetap bersih.
 > ✅ Engine **`limit-ip`** (service systemd) otomatis aktif untuk limit IP & kuota Xray dan SSH. Nilai `0` atau tanpa file limit = **unlimited**, pelanggaran dicatat di `/root/log-limit.txt` dan tampil di menu Cek Limit.
 
@@ -138,8 +138,9 @@ apt update -y && apt install -y wget curl ca-certificates && wget -q https://raw
 Panel web untuk mengelola mapping port ke subdomain (Cloudflare + nginx) dan aplikasi PM2 di VPS.
 
 - Buka dari menu utama opsi **[21] DERISTAKU** atau ketik `m-deristaku` di terminal.
+- **Wajib API key Cloudflare dulu**: sebelum token diisi, menu 21 terkunci dan hanya menampilkan `[7] Token Cloudflare`. Isi token (disimpan di `/etc/deristaku/cf-token`, izin 600) → fitur lain terbuka dan token dipakai otomatis saat Install Panel (DNS panel dibuat otomatis).
 - Menu ini khusus **pengaturan panel Deristaku**:
-  1. Install / Update Panel
+  1. Install / Update Panel (instalasi panel + Web Deristaku; PM2, mapping port, dan subdomain aplikasi dikelola di panel web)
   2. Restart Panel
   3. Start / Stop Panel
   4. Status Panel (service, domain, URL, token, mapping, password)
@@ -148,8 +149,8 @@ Panel web untuk mengelola mapping port ke subdomain (Cloudflare + nginx) dan apl
   7. Token Cloudflare: info token & daftar domain, tampilkan token lengkap, ganti/set token, uji koneksi, hapus token
   8. Log Panel (50/150 baris, hanya error/warning, atau ikuti langsung)
   9. Cek IP VPS, Port & Layanan
-- Kelola PM2, mapping port, dan mapping subdomain aplikasi dilakukan di **panel web**.
-- Urutan awal: **[7] set/token Cloudflare dulu**, baru **[5] atur subdomain**. Saat subdomain diganti, record DNS dan konfigurasi nginx untuk subdomain lama otomatis dihapus (backup nginx lama disimpan di `/root/deristaku-backup`).
+- Kelola PM2, mapping port, dan mapping subdomain aplikasi dilakukan di **panel web**. Di bagian PM2 bisa upload file/folder dari perangkat, membuat folder/file baru, edit, dan hapus langsung dari web.
+- Urutan awal: **[7] set/token Cloudflare dulu**, lalu **[1] Install / Update Panel**, baru **[5] atur subdomain**. Saat subdomain diganti, record DNS dan konfigurasi nginx untuk subdomain lama otomatis dihapus (backup nginx lama disimpan di `/root/deristaku-backup`).
 - Perintah Linux langsung (tanpa menu):
 
 ```bash

@@ -35,21 +35,83 @@ const ALLOWED_EXT = new Set([
   '.mts',
   '.cts',
   '.tsx',
+  '.vue',
+  '.svelte',
   '.py',
+  '.rb',
+  '.php',
+  '.go',
+  '.rs',
+  '.java',
+  '.kt',
+  '.c',
+  '.h',
+  '.cpp',
+  '.hpp',
+  '.cs',
+  '.lua',
   '.json',
+  '.jsonc',
   '.sh',
   '.bash',
+  '.zsh',
+  '.fish',
+  '.bat',
+  '.ps1',
   '.txt',
+  '.md',
   '.yml',
   '.yaml',
   '.toml',
   '.ini',
   '.conf',
   '.cfg',
+  '.properties',
+  '.env',
+  '.example',
+  '.sample',
   '.csv',
-  '.md',
+  '.tsv',
+  '.html',
+  '.htm',
+  '.css',
+  '.scss',
+  '.sass',
+  '.less',
+  '.xml',
+  '.svg',
+  '.map',
+  '.log',
+  '.lock',
+  '.sql',
+  '.graphql',
+  '.gql',
+  '.proto',
+  '.prisma',
+  '.ejs',
+  '.hbs',
+  '.pug',
+  '.twig',
+  '.tpl',
+  '.service',
 ]);
-const ALLOWED_NAMES = new Set(['Dockerfile', 'Procfile']);
+const ALLOWED_NAMES = new Set([
+  'Dockerfile',
+  'Procfile',
+  'Makefile',
+  'LICENSE',
+  'README',
+  '.gitignore',
+  '.dockerignore',
+  '.npmrc',
+  '.nvmrc',
+  '.editorconfig',
+  '.gitkeep',
+  '.htaccess',
+  '.babelrc',
+  '.eslintrc',
+  '.prettierrc',
+]);
 
 function allowedName(name: string): boolean {
   const base = path.basename(name);
@@ -79,20 +141,35 @@ function resolveDir(raw: unknown): string {
   return fs.realpathSync(dir);
 }
 
-function normalizeRel(raw: unknown): string {
-  const rel = requireString(raw, 'file', 240).replace(/\\/g, '/');
+function normalizePathRel(raw: unknown, field: string): string {
+  const rel = requireString(raw, field, 240).replace(/\\/g, '/');
   if (path.isAbsolute(rel)) throw new Pm2FileError('Nama file tidak boleh path absolut.');
   const parts = rel.split('/');
   if (parts.some((part) => !part || part === '.' || part === '..')) {
     throw new Pm2FileError('Nama file tidak valid (tidak boleh mengandung ..).');
   }
-  if (!allowedName(rel)) {
-    throw new Pm2FileError('Tipe file tidak diizinkan. Gunakan script/konfigurasi teks (.js, .ts, .py, .json, .sh, .env, dll).');
-  }
+  if (parts.some((part) => part.length > 120)) throw new Pm2FileError('Nama folder/file terlalu panjang.');
   return parts.join('/');
 }
 
-function resolveTarget(dir: string, rel: string): { full: string; realParent: string } {
+function normalizeRel(raw: unknown): string {
+  const rel = normalizePathRel(raw, 'file');
+  if (!allowedName(rel)) {
+    throw new Pm2FileError('Tipe file tidak diizinkan. Gunakan script/konfigurasi teks (.js, .ts, .py, .json, .sh, .env, .html, .css, dll).');
+  }
+  return rel;
+}
+
+function normalizeFolderRel(raw: unknown): string {
+  const rel = normalizePathRel(raw, 'folder');
+  const base = path.basename(rel);
+  if (!/^[A-Za-z0-9._@+-]+$/.test(base)) {
+    throw new Pm2FileError('Nama folder tidak valid. Gunakan huruf, angka, titik, minus, atau garis bawah.');
+  }
+  return rel;
+}
+
+function resolveTarget(dir: string, rel: string, opts?: { createParents?: boolean }): { full: string; realParent: string } {
   const full = path.resolve(dir, rel);
   const diff = path.relative(dir, full);
   if (!diff || diff.startsWith('..') || path.isAbsolute(diff)) {
@@ -103,7 +180,15 @@ function resolveTarget(dir: string, rel: string): { full: string; realParent: st
   try {
     realParent = fs.realpathSync(parent);
   } catch {
-    throw new Pm2FileError('Folder induk file tidak ditemukan.', 404);
+    if (!opts?.createParents) {
+      throw new Pm2FileError('Folder induk file tidak ditemukan.', 404);
+    }
+    try {
+      fs.mkdirSync(parent, { recursive: true });
+      realParent = fs.realpathSync(parent);
+    } catch {
+      throw new Pm2FileError('Gagal membuat folder induk.', 500);
+    }
   }
   if (realParent !== dir && !realParent.startsWith(dir + path.sep)) {
     throw new Pm2FileError('Path file di luar folder yang dipilih.');
@@ -141,9 +226,11 @@ function languageOf(name: string): Pm2FileLanguage {
   if (['.ts', '.mts', '.cts', '.tsx'].includes(ext)) return 'typescript';
   if (ext === '.py') return 'python';
   if (ext === '.json') return 'json';
-  if (['.sh', '.bash'].includes(ext)) return 'shell';
+  if (['.sh', '.bash', '.zsh'].includes(ext)) return 'shell';
   return 'text';
 }
+
+const HIDDEN_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next', '.cache']);
 
 function listEntries(dir: string): Pm2FileEntry[] {
   let dirents: fs.Dirent[];
@@ -155,15 +242,28 @@ function listEntries(dir: string): Pm2FileEntry[] {
   const out: Pm2FileEntry[] = [];
   for (const dirent of dirents) {
     if (out.length >= MAX_LIST) break;
+    if (dirent.isDirectory()) {
+      if (dirent.name.startsWith('.') || HIDDEN_DIRS.has(dirent.name)) continue;
+      try {
+        const stat = fs.statSync(path.join(dir, dirent.name));
+        out.push({ name: dirent.name, kind: 'dir', size: 0, modifiedAt: stat.mtime.toISOString() });
+      } catch {
+        // folder bisa hilang di antara readdir dan stat
+      }
+      continue;
+    }
     if (!dirent.isFile() || !allowedName(dirent.name)) continue;
     try {
       const stat = fs.statSync(path.join(dir, dirent.name));
-      out.push({ name: dirent.name, size: stat.size, modifiedAt: stat.mtime.toISOString() });
+      out.push({ name: dirent.name, kind: 'file', size: stat.size, modifiedAt: stat.mtime.toISOString() });
     } catch {
       // file bisa hilang di antara readdir dan stat
     }
   }
-  return out.sort((a, b) => a.name.localeCompare(b.name));
+  return out.sort((a, b) => {
+    if (a.kind !== b.kind) return a.kind === 'dir' ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
 }
 
 function writeAtomic(target: string, content: Buffer, existingMode: number | null): void {
@@ -218,6 +318,7 @@ export function readPm2File(rawDir: unknown, rawFile: unknown): Pm2FileContent {
     path: full,
     rel,
     name: path.basename(full),
+    kind: 'file',
     size: stat.size,
     modifiedAt: stat.mtime.toISOString(),
     content,
@@ -230,10 +331,23 @@ export function createPm2File(input: Partial<Pm2FileWriteInput>): Pm2FileWriteRe
   const dir = resolveDir(input.path);
   const rel = normalizeRel(input.file);
   const content = validateTextContent(input.content);
-  const { full } = resolveTarget(dir, rel);
+  const { full } = resolveTarget(dir, rel, { createParents: true });
   if (fs.existsSync(full)) throw new Pm2FileError('File sudah ada. Gunakan edit untuk mengubahnya.', 409);
   writeAtomic(full, Buffer.from(content, 'utf8'), null);
   return { path: full, rel, name: path.basename(full), size: Buffer.byteLength(content, 'utf8'), detectedPort: detectPort(dir, rel) };
+}
+
+export function createPm2Folder(input: { path?: unknown; folder?: unknown }): { path: string; rel: string; name: string } {
+  const dir = resolveDir(input.path);
+  const rel = normalizeFolderRel(input.folder);
+  const { full } = resolveTarget(dir, rel, { createParents: true });
+  if (fs.existsSync(full)) throw new Pm2FileError('Folder atau file dengan nama itu sudah ada.', 409);
+  try {
+    fs.mkdirSync(full);
+  } catch {
+    throw new Pm2FileError('Gagal membuat folder.', 500);
+  }
+  return { path: full, rel, name: path.basename(full) };
 }
 
 export function updatePm2File(input: Partial<Pm2FileWriteInput>): Pm2FileWriteResult {
@@ -254,7 +368,7 @@ export function updatePm2File(input: Partial<Pm2FileWriteInput>): Pm2FileWriteRe
 
 export function deletePm2File(rawDir: unknown, rawFile: unknown): { rel: string; detectedPort: number | null } {
   const dir = resolveDir(rawDir);
-  const rel = normalizeRel(rawFile);
+  const rel = normalizePathRel(rawFile, 'file');
   const { full } = resolveTarget(dir, rel);
   let stat: fs.Stats;
   try {
@@ -262,7 +376,25 @@ export function deletePm2File(rawDir: unknown, rawFile: unknown): { rel: string;
   } catch {
     throw new Pm2FileError('File tidak ditemukan.', 404);
   }
-  if (!stat.isFile()) throw new Pm2FileError('Hanya file yang bisa dihapus.');
+  if (stat.isDirectory()) {
+    let items: string[];
+    try {
+      items = fs.readdirSync(full);
+    } catch {
+      throw new Pm2FileError('Gagal membaca folder.', 500);
+    }
+    if (items.length > 0) throw new Pm2FileError('Folder tidak kosong. Hapus isi folder dulu.', 400);
+    try {
+      fs.rmdirSync(full);
+    } catch {
+      throw new Pm2FileError('Gagal menghapus folder.', 500);
+    }
+    return { rel, detectedPort: detectPort(dir, rel) };
+  }
+  if (!stat.isFile()) throw new Pm2FileError('Hanya file/folder yang bisa dihapus.');
+  if (!allowedName(rel)) {
+    throw new Pm2FileError('Tipe file tidak diizinkan. Gunakan script/konfigurasi teks (.js, .ts, .py, .json, .sh, .env, .html, .css, dll).');
+  }
   try {
     fs.unlinkSync(full);
   } catch {
@@ -273,8 +405,7 @@ export function deletePm2File(rawDir: unknown, rawFile: unknown): { rel: string;
 
 export function uploadPm2File(input: Partial<Pm2FileUploadInput>): Pm2FileWriteResult {
   const dir = resolveDir(input.path);
-  const rawName = requireString(input.filename, 'filename', 200).replace(/\\/g, '/');
-  if (rawName.includes('/')) throw new Pm2FileError('Nama file upload harus nama file saja (tanpa folder).');
+  const rawName = requireString(input.filename, 'filename', 240).replace(/\\/g, '/');
   const rel = normalizeRel(rawName);
   const b64Raw = input.contentBase64;
   if (typeof b64Raw !== 'string' || !b64Raw) throw new Pm2FileError('Field contentBase64 wajib diisi.');
@@ -284,7 +415,7 @@ export function uploadPm2File(input: Partial<Pm2FileUploadInput>): Pm2FileWriteR
   const buffer = Buffer.from(b64, 'base64');
   if (buffer.length > MAX_UPLOAD_BYTES) throw new Pm2FileError('Ukuran file upload terlalu besar (maksimal 2 MB).');
   if (buffer.includes(0)) throw new Pm2FileError('File biner tidak didukung. Upload file teks/script.');
-  const { full } = resolveTarget(dir, rel);
+  const { full } = resolveTarget(dir, rel, { createParents: true });
   let mode: number | null = null;
   if (fs.existsSync(full)) {
     const stat = fs.statSync(full);

@@ -90,7 +90,6 @@ export NET
 export IP=$(curl -fsS --connect-timeout 8 ipv4.icanhazip.com 2>/dev/null || curl -fsS --connect-timeout 8 ipinfo.io/ip 2>/dev/null || true)
 MYIP="${IP}"
 
-clear
 # // Banner Author + Cek OS + Input Domain dalam satu tampilan
 echo -e "${YELLOW}----------------------------------------------------------${NC}"
 echo -e " Autoscript VPN Multiport - Ubuntu 22.04 / 24.04"
@@ -138,7 +137,7 @@ wait_random_dns() {
 }
 
 generate_random_subdomain() {
-    local resp ok err number fqdn ns_fqdn web_fqdn
+    local resp ok err number fqdn ns_fqdn
     if [[ -z "${IP:-}" ]]; then
         echo -e "${ERROR} IP VPS tidak terdeteksi; tidak bisa membuat record A subdomain random."
         exit 1
@@ -160,8 +159,7 @@ generate_random_subdomain() {
     number=$(json_field "$resp" number)
     fqdn=$(json_field "$resp" domain)
     ns_fqdn=$(json_field "$resp" slowdns)
-    web_fqdn=$(json_field "$resp" web)
-    if [[ -z "$number" || -z "$fqdn" || -z "$ns_fqdn" || -z "$web_fqdn" ]]; then
+    if [[ -z "$number" || -z "$fqdn" || -z "$ns_fqdn" ]]; then
         echo -e "${ERROR} Balasan layanan subdomain random tidak lengkap."
         exit 1
     fi
@@ -172,13 +170,12 @@ generate_random_subdomain() {
         echo "RANDOM_SUBDOMAIN_NUMBER=${number}"
         echo "RANDOM_SUBDOMAIN_ZONE=${RANDOM_SUBDOMAIN_ZONE}"
         echo "RANDOM_SUBDOMAIN_DOMAIN=${fqdn}"
-        echo "RANDOM_SUBDOMAIN_WEB=web${number}"
         echo "RANDOM_SUBDOMAIN_SLOWDNS=${ns_fqdn}"
     } > "$RANDOM_SUBDOMAIN_STATE"
     chmod 600 "$RANDOM_SUBDOMAIN_STATE"
     echo -e "${OK} Subdomain random dibuat: ${green}${fqdn}${NC}"
-    echo -e "${OK} DNS: ${fqdn} -> ${IP} (abu-abu/DNS only, TTL 300) | NS ${ns_fqdn} -> ${fqdn}"
-    echo -e "${OK} SlowDNS: ${ns_fqdn} | Web Deristaku: ${web_fqdn} (mapping dibuat setelah panel terpasang)"
+    echo -e "${OK} DNS: ${fqdn} -> ${IP} (abu-abu/DNS only, TTL 5 menit) | SlowDNS NS ${ns_fqdn} -> ${fqdn}"
+    echo -e "${OK} Panel Deristaku / Web Deristaku dipasang terpisah lewat menu [21] Deristaku Panel."
     wait_random_dns "$fqdn" "$IP" || echo -e "${ERROR} Record ${fqdn} belum terlihat di DNS publik; lanjut dan tunggu propagasi TTL 5 menit bila SSL gagal."
     return 0
 }
@@ -188,7 +185,7 @@ echo -e "${YELLOW}----------------------------------------------------------${NC
 echo -e " Pilih jenis subdomain untuk instalasi:"
 echo -e "  ${green}[1]${NC} Masukkan subdomain sendiri (contoh: vpn.domainanda.com)"
 echo -e "  ${green}[2]${NC} Subdomain random free-XXXXX.${RANDOM_SUBDOMAIN_ZONE}"
-echo -e "      (A abu-abu TTL 5 menit + SlowDNS dns.free-XXXXX + Web Deristaku webXXXXX)"
+echo -e "      (A abu-abu TTL 5 menit + SlowDNS dns.free-XXXXX)"
 echo -e "${YELLOW}----------------------------------------------------------${NC}"
 DOMAIN_MODE=""
 while true; do
@@ -232,7 +229,7 @@ echo -e "${OK} Domain disimpan: ${green}${INSTALL_DOMAIN}${NC}"
 echo -e "${OK} Memulai instalasi otomatis tanpa prompt tambahan..."
 sleep 2
 
-# Pilihan subdomain (dan token Cloudflare bila random) adalah input interaktif selama instalasi.
+# Pilihan jenis subdomain adalah satu-satunya input interaktif selama instalasi.
 # Perintah lanjutan menerima EOF agar proses berjalan non-interaktif.
 exec </dev/null
 export GIT_TERMINAL_PROMPT=0
@@ -297,10 +294,8 @@ function print_ok() {
     echo -e "${OK} ${BLUE} $1 ${FONT}"
 }
 function print_install() {
-	echo -e "${green} =============================== ${FONT}"
-    echo -e "${YELLOW} # $1 ${FONT}"
-	echo -e "${green} =============================== ${FONT}"
-    sleep 1
+    echo
+    echo -e "  ${YELLOW}▸ $1${FONT}"
 }
 
 function print_error() {
@@ -309,11 +304,35 @@ function print_error() {
 
 function print_success() {
     if [[ 0 -eq $? ]]; then
-		echo -e "${green} =============================== ${FONT}"
-        echo -e "${Green} # $1 berhasil dipasang"
-		echo -e "${green} =============================== ${FONT}"
-        sleep 2
+        echo -e "  ${Green}✔ $1 selesai${FONT}"
     fi
+}
+
+SETUP_LOG="/var/log/autoscript-vip-setup.log"
+: > "$SETUP_LOG" 2>/dev/null || SETUP_LOG="/tmp/autoscript-vip-setup.log"
+: > "$SETUP_LOG" 2>/dev/null || true
+
+# Jalankan proses di latar belakang (output masuk log) sambil menampilkan timer satu baris.
+spin() {
+    local label="$1"; shift
+    local start_s=$SECONDS rc pid frame=0
+    local frames=('⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏')
+    ( "$@" ) >>"$SETUP_LOG" 2>&1 </dev/null &
+    pid=$!
+    while kill -0 "$pid" 2>/dev/null; do
+        printf '\r\033[K  \033[36m%s\033[0m %s \033[33m%ds\033[0m' "${frames[$frame]}" "$label" "$((SECONDS - start_s))"
+        frame=$(( (frame + 1) % 10 ))
+        sleep 0.25
+    done
+    wait "$pid"; rc=$?
+    printf '\r\033[K'
+    if [ "$rc" -eq 0 ]; then
+        printf '  \033[92;1m✔\033[0m %s \033[2m(%ds)\033[0m\n' "$label" "$((SECONDS - start_s))"
+    else
+        printf '  \033[31m✘\033[0m %s \033[2m(gagal, kode %d, %ds)\033[0m\n' "$label" "$rc" "$((SECONDS - start_s))"
+        tail -n 6 "$SETUP_LOG" 2>/dev/null | sed 's/^/     /' >&2
+    fi
+    return "$rc"
 }
 
 ### Cek root
@@ -361,23 +380,22 @@ function first_setup(){
     wait_apt_lock
     print_success "Directory Xray"
     echo "Setup Dependencies ${PRETTY_NAME}"
-    apt-get update -y || { print_error "APT update gagal. Periksa repository/DNS VPS."; exit 1; }
-    apt-get install "${APT_ARGS[@]}" --no-install-recommends software-properties-common ca-certificates curl wget gnupg lsb-release debconf-utils apt-transport-https unzip git || exit 1
-    apt-get install "${APT_ARGS[@]}" haproxy
+    spin "Memperbarui daftar paket" apt-get update -y || { print_error "APT update gagal. Periksa repository/DNS VPS."; exit 1; }
+    spin "Memasang paket dasar" apt-get install "${APT_ARGS[@]}" --no-install-recommends software-properties-common ca-certificates curl wget gnupg lsb-release debconf-utils apt-transport-https unzip git || exit 1
+    spin "Memasang HAProxy" apt-get install "${APT_ARGS[@]}" haproxy
     systemctl enable haproxy >/dev/null 2>&1 || true
 }
 
 # GEO PROJECT
-clear
 function nginx_install() {
     # // Checking System
     if [[ $(cat /etc/os-release | grep -w ID | head -n1 | sed 's/=//g' | sed 's/"//g' | sed 's/ID//g') == "ubuntu" ]]; then
         print_install "Setup nginx For OS Is $(cat /etc/os-release | grep -w PRETTY_NAME | head -n1 | sed 's/=//g' | sed 's/"//g' | sed 's/PRETTY_NAME//g')"
         # // sudo add-apt-repository ppa:nginx/stable -y 
-        apt-get install "${APT_ARGS[@]}" nginx 
+        spin "Memasang nginx" apt-get install "${APT_ARGS[@]}" nginx 
     elif [[ $(cat /etc/os-release | grep -w ID | head -n1 | sed 's/=//g' | sed 's/"//g' | sed 's/ID//g') == "debian" ]]; then
         print_success "Setup nginx For OS Is $(cat /etc/os-release | grep -w PRETTY_NAME | head -n1 | sed 's/=//g' | sed 's/"//g' | sed 's/PRETTY_NAME//g')"
-        apt-get install "${APT_ARGS[@]}" nginx 
+        spin "Memasang nginx" apt-get install "${APT_ARGS[@]}" nginx 
     else
         echo -e " Your OS Is Not Supported ( ${YELLOW}$(cat /etc/os-release | grep -w PRETTY_NAME | head -n1 | sed 's/=//g' | sed 's/"//g' | sed 's/PRETTY_NAME//g')${FONT} )"
         # // exit 1
@@ -386,36 +404,26 @@ function nginx_install() {
 
 # Update and remove packages
 function base_package() {
-    clear
     ########
     print_install "Menginstall Packet Yang Dibutuhkan"
-    apt-get install "${APT_ARGS[@]}" zip pwgen openssl netcat-openbsd socat cron bash-completion openssh-server
-    apt-get install "${APT_ARGS[@]}" figlet
-    apt-get update -y
+    spin "Memasang paket utilitas" apt-get install "${APT_ARGS[@]}" zip pwgen openssl netcat-openbsd socat cron bash-completion openssh-server figlet sudo debconf-utils software-properties-common || { print_error "Paket utilitas gagal dipasang"; exit 1; }
     # Jangan melakukan dist-upgrade otomatis saat memasang layanan jaringan.
     # Paket keamanan/OS dikelola terpisah oleh administrator VPS.
     systemctl enable chronyd >/dev/null 2>&1 || true
     systemctl restart chronyd >/dev/null 2>&1 || true
     systemctl enable chrony >/dev/null 2>&1 || true
     systemctl restart chrony >/dev/null 2>&1 || true
-    command -v chronyc >/dev/null 2>&1 && chronyc tracking -v || true
+    command -v chronyc >/dev/null 2>&1 && chronyc tracking -v >/dev/null 2>&1 || true
     # Ubuntu 24.04 menggunakan ntpsec; chrony saja cukup untuk sinkronisasi.
-    apt-get install "${APT_ARGS[@]}" sudo
-    apt-get clean
-    apt-get autoremove "${APT_ARGS[@]}"
-    apt-get install "${APT_ARGS[@]}" debconf-utils
-    apt-get remove --purge "${APT_ARGS[@]}" exim4 || true
-    apt-get remove --purge "${APT_ARGS[@]}" ufw firewalld || true
-    apt-get install "${APT_ARGS[@]}" --no-install-recommends software-properties-common
     echo iptables-persistent iptables-persistent/autosave_v4 boolean true | debconf-set-selections
     echo iptables-persistent iptables-persistent/autosave_v6 boolean true | debconf-set-selections
     # Pisahkan paket wajib dari paket tambahan; jangan sembunyikan kegagalan paket wajib.
-    apt-get install "${APT_ARGS[@]}" --no-install-recommends \
+    spin "Memasang paket inti" apt-get install "${APT_ARGS[@]}" --no-install-recommends \
         nginx haproxy openssh-server dropbear vnstat curl wget ca-certificates \
         unzip zip openssl socat jq cron iptables iptables-persistent \
         netfilter-persistent openvpn easy-rsa git lsof chrony python3 \
         rsyslog net-tools libsqlite3-dev || { print_error "Paket inti gagal dipasang"; exit 1; }
-    apt-get install "${APT_ARGS[@]}" --no-install-recommends \
+    spin "Memasang paket pendukung" apt-get install "${APT_ARGS[@]}" --no-install-recommends \
         libnss3-dev libnspr4-dev pkg-config libpam0g-dev libcap-ng-dev \
         libcap-ng-utils libselinux1-dev libcurl4-nss-dev flex bison make \
         libnss3-tools libevent-dev bc dos2unix zlib1g-dev libssl-dev sed \
@@ -423,10 +431,10 @@ function base_package() {
         python-is-python3 htop tar ruby p7zip-full util-linux msmtp-mta \
         bsd-mailx gnupg2 lsb-release cmake screen xz-utils dnsutils \
         bash-completion ntpdate pwgen figlet || true
+    spin "Membersihkan paket lama" bash -c 'apt-get clean; apt-get autoremove -y; apt-get remove --purge -y exim4 ufw firewalld; true' || true
     print_success "Packet Yang Dibutuhkan"
     
 }
-clear
 # Installer resmi Ookla: gunakan repo Jammy karena paket Noble belum tersedia
 # secara konsisten di packagecloud. Hanya repo Ookla yang diarahkan ke Jammy.
 ookla_binary() {
@@ -441,7 +449,6 @@ ookla_binary() {
 }
 
 function install_speedtest_ookla() {
-    clear
     print_install "Menginstall Speedtest by Ookla"
     if ookla_binary >/dev/null; then
         print_success "Speedtest by Ookla"
@@ -488,12 +495,10 @@ function install_speedtest_ookla() {
     return 0
 }
 
-clear
 # Fungsi simpan domain (sudah diinput di awal bersama banner author & cek OS)
 function pasang_domain() {
     local host1="${INSTALL_DOMAIN:-}"
     if [[ -z "$host1" ]]; then
-        clear
         echo -e "${YELLOW}----------------------------------------------------------${NC}"
         echo -e " Author : ${green}Dendi Kusnandi${NC} | 083193730628"
         echo -e " Masukkan domain/subdomain yang sudah mengarah ke IP VPS ini."
@@ -518,10 +523,8 @@ function pasang_domain() {
     echo -e "${OK} Domain aktif: ${green}${host1}${NC}"
 }
 
-clear
 #GANTI PASSWORD DEFAULT
 restart_system(){
-    clear
     domain=$(cat /etc/xray/domain 2>/dev/null || true)
     echo -e "${OK} Instalasi selesai untuk domain: ${domain}"
 }
@@ -530,10 +533,8 @@ password_default(){
     # Tidak mengubah password root/user agar instalasi non-interaktif dan aman.
     return 0
 }
-clear
 # Pasang SSL
 function pasang_ssl() {
-    clear
     print_install "Memasang SSL Pada Domain"
     local domain
     domain=$(cat /etc/xray/domain)
@@ -591,7 +592,6 @@ rm -rf /etc/vmess/.vmess.db
     }
 #Instal Xray
 function install_xray() {
-    clear
     print_install "Core Xray Latest Version"
     install -d -m 755 -o www-data -g www-data /run/xray
 
@@ -606,7 +606,7 @@ function install_xray() {
         print_error "Gagal mengunduh installer Xray resmi"
         exit 1
     fi
-    if ! bash "$installer" install --version "$version" \
+    if ! spin "Memasang binary Xray ${version}" bash "$installer" install --version "$version" \
         --no-update-service --without-logfiles --manually-restart-later; then
         rm -f "$installer"
         print_error "Instalasi binary Xray gagal"
@@ -627,13 +627,12 @@ function install_xray() {
     touch /var/log/xray/access.log /var/log/xray/error.log
     chown www-data:www-data /var/log/xray/access.log /var/log/xray/error.log
     chmod 640 /var/log/xray/access.log /var/log/xray/error.log
-    if ! /usr/local/bin/xray run -test -config /etc/xray/config.json; then
+    if ! spin "Memeriksa konfigurasi Xray" /usr/local/bin/xray run -test -config /etc/xray/config.json; then
         print_error "Template konfigurasi Xray tidak valid"
         exit 1
     fi
     print_success "Core Xray Latest Version"
 
-    clear
     curl -fsSL --connect-timeout 8 https://ipinfo.io/city > /etc/xray/city || true
     curl -fsSL --connect-timeout 8 https://ipinfo.io/org | cut -d " " -f 2-10 > /etc/xray/isp || true
     print_install "Memasang Konfigurasi Packet"
@@ -686,12 +685,11 @@ EOF
 }
 
 function ssh(){
-clear
 print_install "Memasang Password SSH"
     fetch_file "media/password" "/etc/pam.d/common-password"
 chmod +x /etc/pam.d/common-password
 
-    DEBIAN_FRONTEND=noninteractive dpkg-reconfigure keyboard-configuration
+    spin "Mengatur keyboard" env DEBIAN_FRONTEND=noninteractive dpkg-reconfigure keyboard-configuration || true
     debconf-set-selections <<<"keyboard-configuration keyboard-configuration/altgr select The default for the keyboard layout"
     debconf-set-selections <<<"keyboard-configuration keyboard-configuration/compose select No compose key"
     debconf-set-selections <<<"keyboard-configuration keyboard-configuration/ctrl_alt_bksp boolean false"
@@ -759,16 +757,15 @@ print_success "Password SSH"
 }
 
 function udp_mini(){
-clear
 print_install "Memasang Service Limit IP & Quota"
 # Batasi installer limit ke file lokal yang dibundel agar tidak bergantung GitHub lama.
-run_file "media/limmit" || print_error "Service limit IP tidak lengkap"
+spin "Memasang limit IP & quota" run_file "media/limmit" || print_error "Service limit IP tidak lengkap"
 # media/udp-custom.sh adalah executable ELF, meskipun memakai ekstensi .sh.
 # Installer asli menjalankannya langsung. Jangan panggil melalui 'bash'.
 if fetch_file "media/udp-custom.sh" "./udp-custom.sh"; then
     chmod 700 "./udp-custom.sh"
-    if ! ./udp-custom.sh; then
-        print_error "Installer UDP Custom gagal; periksa keluaran installer"
+    if ! spin "Memasang UDP Custom" ./udp-custom.sh; then
+        print_error "Installer UDP Custom gagal; periksa log $SETUP_LOG"
     fi
     rm -f "./udp-custom.sh"
 else
@@ -785,7 +782,7 @@ else
 fi
 fetch_file "slowdns/noobzvpns.zip" "./noobzvpns.zip"
 unzip -o noobzvpns.zip >/dev/null 2>&1
-if [ -f install.sh ]; then bash install.sh; fi
+if [ -f install.sh ]; then spin "Memasang NoobzVPN" bash install.sh || true; fi
 rm -f noobzvpns.zip install.sh LICENCE.MD README.MD badge.zip cert.pem key.pem config.json noobzvpns.service noobzvpns.x86_64 uninstall.sh
 systemctl restart noobzvpns || true
 
@@ -812,15 +809,12 @@ print_success "Limit IP Service"
 }
 
 function ssh_slow(){
-clear
 print_install "Memasang modul SlowDNS Server"
-    run_file "slowdns/nameserver" 2>&1 | tee /root/slowdns-install.log || print_error "SlowDNS gagal dipasang"
+    spin "Memasang SlowDNS Server" run_file "slowdns/nameserver" || print_error "SlowDNS gagal dipasang (log: $SETUP_LOG)"
  print_success "SlowDNS"
 }
 
-clear
 function ins_SSHD(){
-clear
 print_install "Memasang SSHD"
 cp -p /etc/ssh/sshd_config /etc/ssh/sshd_config.autoxray.bak 2>/dev/null || true
 fetch_file "media/sshd" "/etc/ssh/sshd_config" >/dev/null 2>&1 || exit 1
@@ -836,26 +830,22 @@ systemctl restart ssh || exit 1
 print_success "SSHD"
 }
 
-clear
 function ins_dropbear(){
-clear
 print_install "Menginstall Dropbear 2017"
 # // Installing Dropbear 2017.75 (paket apt dipakai untuk unit service)
-apt-get install "${APT_ARGS[@]}" dropbear > /dev/null 2>&1
+spin "Memasang paket Dropbear" apt-get install "${APT_ARGS[@]}" dropbear || true
 fetch_file "media/issue.net" "/etc/issue.net" || exit 1
 fetch_file "media/dropbear.conf" "/etc/default/dropbear"
 chmod +x /etc/default/dropbear
-run_file "media/dropbear-2017.sh" || { print_error "Dropbear 2017 gagal dipasang"; exit 1; }
+spin "Memasang Dropbear 2017" run_file "media/dropbear-2017.sh" || { print_error "Dropbear 2017 gagal dipasang"; exit 1; }
 print_success "Dropbear 2017"
 }
 
-clear
 function ins_vnstat(){
-clear
 print_install "Menginstall Vnstat"
 # Versi 2.6 dari source lama tidak kompatibel dengan sebagian paket Ubuntu 24.04.
 # Gunakan vnstat bawaan repository Ubuntu 22.04/24.04.
-apt-get install "${APT_ARGS[@]}" vnstat >/dev/null 2>&1 || exit 1
+spin "Memasang paket Vnstat" apt-get install "${APT_ARGS[@]}" vnstat || exit 1
 systemctl enable --now vnstat || true
 if [[ -n "${NET:-}" ]]; then
     vnstat --add -i "$NET" >/dev/null 2>&1 || true
@@ -865,11 +855,10 @@ print_success "Vnstat"
 }
 
 function ins_openvpn(){
-clear
 print_install "Menginstall OpenVPN"
 # OpenVPN harus terinstal tanpa prompt. Kegagalan tidak boleh dilewatkan.
-if ! run_file "media/openvpn" </dev/null; then
-    print_error "Instalasi OpenVPN gagal. Periksa log di atas."
+if ! spin "Memasang OpenVPN" run_file "media/openvpn"; then
+    print_error "Instalasi OpenVPN gagal. Periksa log $SETUP_LOG"
     exit 1
 fi
 systemctl daemon-reload
@@ -884,9 +873,8 @@ print_success "OpenVPN"
 }
 
 function ins_backup(){
-clear
 print_install "Memasang Backup Server"
-apt-get install "${APT_ARGS[@]}" rclone msmtp-mta ca-certificates bsd-mailx >/dev/null 2>&1 || true
+spin "Memasang paket Backup" apt-get install "${APT_ARGS[@]}" rclone msmtp-mta ca-certificates bsd-mailx || true
 mkdir -p /root/.config/rclone
 printf "q
 " | rclone config >/dev/null 2>&1 || true
@@ -913,9 +901,7 @@ fetch_file "media/ipserver" "/etc/ipserver" && bash /etc/ipserver || true
 print_success "Backup Server"
 }
 
-clear
 function ins_swab(){
-clear
 print_install "Memasang Swap 1 G"
 # Buat hanya jika belum ada; jangan menimpa swapfile aktif.
 if [ ! -e /swapfile ]; then
@@ -929,12 +915,11 @@ if ! grep -qE '^[[:space:]]*/swapfile[[:space:]]' /etc/fstab; then
     echo '/swapfile none swap sw 0 0' >> /etc/fstab
 fi
 command -v chronyc >/dev/null 2>&1 && chronyc tracking -v || true
-run_file "media/bbr.sh" || true
+spin "Mengaktifkan BBR" run_file "media/bbr.sh" || true
 print_success "Swap 1 G"
 }
 
 function ins_Fail2ban(){
-clear
 print_install "Menginstall Fail2ban"
 #apt -y install fail2ban > /dev/null 2>&1
 #sudo systemctl enable --now fail2ban
@@ -949,7 +934,6 @@ else
 	mkdir /usr/local/ddos
 fi
 
-clear
 # banner
 grep -qE '^[[:space:]]*Banner[[:space:]]+/etc/issue\.net' /etc/ssh/sshd_config || echo "Banner /etc/issue.net" >>/etc/ssh/sshd_config
 if [ -f /etc/default/dropbear ]; then
@@ -969,7 +953,6 @@ print_success "Fail2ban Installed"
 }
 
 function ins_epro(){
-clear
 print_install "Menginstall ePro WebSocket Proxy"
     fetch_file "media/ws" "/usr/bin/ws" >/dev/null 2>&1
     fetch_file "media/tun.conf" "/usr/bin/tun.conf" >/dev/null 2>&1
@@ -1003,13 +986,11 @@ netfilter-persistent reload
 
 # remove unnecessary files
 cd
-apt-get autoclean -y >/dev/null 2>&1
-apt-get autoremove "${APT_ARGS[@]}" >/dev/null 2>&1
+spin "Membersihkan paket tidak terpakai" bash -c 'apt-get autoclean -y; apt-get autoremove -y; true' || true
 print_success "ePro WebSocket Proxy"
 }
 
 function ins_restart(){
-clear
 print_install "Restarting  All Packet"
 /etc/init.d/nginx restart || true
 systemctl restart openvpn-server@server-tcp openvpn-server@server-udp >/dev/null 2>&1 || /etc/init.d/openvpn restart || true
@@ -1042,7 +1023,6 @@ print_success "All Packet"
 
 # Instal Gotop (dipakai menu 9, sebelumnya tidak pernah terpasang)
 function gotop(){
-    clear
     print_install "Memasang Gotop"
     if curl -fsSL --retry 3 --connect-timeout 15 "https://github.com/xxxserxxx/gotop/releases/download/v4.2.0/gotop_v4.2.0_linux_amd64.tgz" -o /tmp/gotop.tgz && tar -xzf /tmp/gotop.tgz -C /tmp && [ -x /tmp/gotop ]; then
         install -m 755 /tmp/gotop /usr/local/sbin/gotop
@@ -1058,7 +1038,6 @@ function gotop(){
 
 #Instal Menu
 function menu(){
-    clear
     print_install "Memasang Menu Packet"
     mkdir -p /usr/local/sbin /opt/autoxray/menu
     mkdir -p /etc/autoscript-vip
@@ -1074,7 +1053,6 @@ function menu(){
 
 # Membaut Default Menu 
 function profile(){
-clear
     cat >/root/.profile <<'EOF'
 # ~/.profile: executed by Bourne-compatible login shells.
 if [ -n "$BASH" ]; then
@@ -1164,7 +1142,6 @@ print_success "Menu Packet"
 
 # Restart layanan after install
 function enable_services(){
-clear
 print_install "Enable Service"
     systemctl daemon-reload
     systemctl start netfilter-persistent
@@ -1180,117 +1157,10 @@ print_install "Enable Service"
     netfilter-persistent save >/dev/null 2>&1 || true
     netfilter-persistent reload >/dev/null 2>&1 || true
     print_success "Enable Service"
-    clear
-}
-
-# Pasang Panel Deristaku otomatis (dilewati bila sudah terpasang).
-function ins_deristaku(){
-    clear
-    print_install "Memasang Panel Deristaku"
-    if [ -f /etc/deristaku/deristaku.env ]; then
-        print_ok "Panel Deristaku sudah terpasang, pengaturan lama dipertahankan."
-        return 0
-    fi
-    local src_dir=/root/deristaku-src
-    local tmpdir archive_name archive_url
-    if [ -f "${SCRIPT_DIR}/deristaku/deploy/install.sh" ]; then
-        mkdir -p "$src_dir"
-        cp -a "${SCRIPT_DIR}/deristaku/." "$src_dir/"
-    else
-        tmpdir=$(mktemp -d) || { print_error "Gagal membuat folder sementara"; return 0; }
-        archive_url="${REPO_ARCHIVE:-https://github.com/dendikusnandi/autoscript-vip/archive/refs/heads/main.tar.gz}"
-        if ! curl --retry 3 --connect-timeout 20 -fsSL "$archive_url" -o "$tmpdir/src.tar.gz" || ! tar -xzf "$tmpdir/src.tar.gz" -C "$tmpdir" 2>/dev/null; then
-            rm -rf -- "$tmpdir"
-            print_error "Gagal mengunduh source Panel Deristaku. Pasang ulang lewat menu [22] Deristaku Panel."
-            return 0
-        fi
-        archive_name=$(find "$tmpdir" -maxdepth 2 -type d -name deristaku | head -n1)
-        if [ -z "$archive_name" ] || [ ! -f "$archive_name/deploy/install.sh" ]; then
-            rm -rf -- "$tmpdir"
-            print_error "Source Panel Deristaku tidak ditemukan di arsip repo."
-            return 0
-        fi
-        rm -rf -- "$src_dir"
-        mkdir -p "$src_dir"
-        cp -a "$archive_name/." "$src_dir/"
-        rm -rf -- "$tmpdir"
-    fi
-
-    local domain zone vps_ip
-    domain=$(cat /etc/xray/domain 2>/dev/null | tr -d '[:space:]')
-    [ -n "$domain" ] || domain=$(cat /root/domain 2>/dev/null | tr -d '[:space:]')
-    if [ -n "$domain" ]; then
-        local labels
-        labels=$(awk -F. '{print NF}' <<< "$domain")
-        if [ "$labels" -ge 3 ]; then
-            zone=$(awk -F. '{print $(NF-1)"."$NF}' <<< "$domain")
-        else
-            zone="$domain"
-        fi
-    else
-        zone="dendikusnandi.my.id"
-    fi
-    vps_ip="${IP:-$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src"){print $(i+1); exit}}')}"
-    [ -n "$vps_ip" ] || vps_ip="157.15.125.110"
-
-    local panel_domain="deristaku.${zone}"
-    print_install "Menyiapkan Panel Deristaku (${panel_domain})"
-    if PANEL_PORT=8090 PANEL_NGINX_HTTP_PORT=2052 PANEL_NGINX_HTTPS_PORT=2053 \
-        VPS_IP="$vps_ip" DEFAULT_ZONE="$zone" PANEL_DOMAIN="$panel_domain" \
-        bash "$src_dir/deploy/install.sh"; then
-        print_success "Panel Deristaku terpasang (port 8090, nginx 2052/2053)"
-    else
-        print_error "Panel Deristaku gagal dipasang. Coba lagi lewat menu [22] Deristaku Panel -> Install/Update."
-        return 0
-    fi
-}
-
-# Buat mapping Web Deristaku (webXXXXX -> panel) untuk subdomain random setelah panel terpasang.
-function finalize_random_subdomain(){
-    [ -f "$RANDOM_SUBDOMAIN_STATE" ] || return 0
-    local num zone web_name env_file cli_key panel_port i code entries resp
-    num=$(grep -E '^RANDOM_SUBDOMAIN_NUMBER=' "$RANDOM_SUBDOMAIN_STATE" | tail -n1 | cut -d= -f2-)
-    zone=$(grep -E '^RANDOM_SUBDOMAIN_ZONE=' "$RANDOM_SUBDOMAIN_STATE" | tail -n1 | cut -d= -f2-)
-    env_file=/etc/deristaku/deristaku.env
-    if [ -z "$num" ] || [ -z "$zone" ] || [ ! -f "$env_file" ]; then
-        return 0
-    fi
-    web_name="web${num}"
-    cli_key=$(grep -E '^DERISTAKU_CLI_KEY=' "$env_file" | tail -n1 | cut -d= -f2-)
-    panel_port=$(grep -E '^PORT=' "$env_file" | tail -n1 | cut -d= -f2-)
-    [ -n "$panel_port" ] || panel_port=8090
-    if [ -z "$cli_key" ]; then
-        print_error "Kunci CLI panel tidak ditemukan; buat mapping ${web_name}.${zone} manual di panel."
-        return 0
-    fi
-
-    for i in $(seq 1 20); do
-        code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${panel_port}/api/auth/me" 2>/dev/null || true)
-        [ "$code" = "401" ] && break
-        sleep 1
-    done
-
-    entries=$(curl -fsS --connect-timeout 10 -H "x-deristaku-cli-key: ${cli_key}" \
-        "http://127.0.0.1:${panel_port}/api/entries" 2>/dev/null || true)
-    if printf '%s' "$entries" | grep -q "\"${web_name}.${zone}\""; then
-        print_ok "Mapping ${web_name}.${zone} sudah ada di panel Deristaku."
-        return 0
-    fi
-
-    resp=$(curl -fsS --connect-timeout 20 -X POST \
-        -H "x-deristaku-cli-key: ${cli_key}" -H "Content-Type: application/json" \
-        -d "{\"name\":\"${web_name}.${zone}\",\"zone\":\"${zone}\",\"subdomain\":\"${web_name}\",\"port\":${panel_port},\"proxied\":true,\"ttl\":1,\"enabled\":true,\"notes\":\"Mapping Web Deristaku otomatis dari setup subdomain random\"}" \
-        "http://127.0.0.1:${panel_port}/api/entries" 2>/dev/null || true)
-    if printf '%s' "$resp" | grep -q '"ok":true'; then
-        print_ok "Mapping Web Deristaku dibuat: https://${web_name}.${zone} -> port ${panel_port} (kelola di menu Mapping panel)"
-    else
-        print_error "Mapping ${web_name}.${zone} gagal dibuat otomatis. Buat manual di menu Mapping panel (port ${panel_port})."
-    fi
 }
 
 # Pasang engine limit IP & kuota (service limit-ip, tanpa cron lama)
 function ins_limit(){
-    clear
     print_install "Memasang Limit IP & Kuota"
     fetch_file "media/limit-ip" "/usr/local/sbin/limit-ip" >/dev/null 2>&1 || true
     chmod 755 /usr/local/sbin/limit-ip 2>/dev/null || true
@@ -1341,12 +1211,11 @@ function cleanup_install(){
 
 # Fingsi Install Script
 function instal(){
-clear
     first_setup
     nginx_install
     base_package
-    apt-get install "${APT_ARGS[@]}" ruby wondershaper >/dev/null 2>&1 || true
-    command -v gem >/dev/null 2>&1 && gem install --no-document lolcat >/dev/null 2>&1 || true
+    spin "Memasang Ruby & Wondershaper" apt-get install "${APT_ARGS[@]}" ruby wondershaper || true
+    spin "Memasang lolcat" bash -c 'command -v gem >/dev/null 2>&1 && gem install --no-document lolcat || true' || true
     install_speedtest_ookla
     make_folder_xray
     pasang_domain
@@ -1369,8 +1238,6 @@ clear
     profile
     ins_limit
     enable_services
-    ins_deristaku
-    finalize_random_subdomain
     cleanup_install
     restart_system
 }
