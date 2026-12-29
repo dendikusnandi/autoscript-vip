@@ -129,8 +129,20 @@ export function createCfClient(opts: { token: string; apiBase: string; timeoutMs
 
   return {
     async verifyToken() {
-      const result = await request<{ status: string }>('GET', '/user/tokens/verify');
-      return result ?? { status: 'unknown' };
+      try {
+        const result = await request<{ status: string }>('GET', '/user/tokens/verify');
+        if (result?.status) return result;
+      } catch (err) {
+        // Token milik akun (account-owned token) ditolak endpoint /user/tokens/verify.
+        // Verifikasi lewat daftar zona agar token akun tetap dikenali.
+        const fallbackable =
+          err instanceof CloudflareError &&
+          err.status === 401 &&
+          (err.code === 1000 || /invalid api token/i.test(err.message));
+        if (!fallbackable) throw err;
+      }
+      const zones = await request<{ id: string; name: string }[]>('GET', '/zones?per_page=1&status=active');
+      return Array.isArray(zones) ? { status: 'active' } : { status: 'unknown' };
     },
 
     async listZones() {
