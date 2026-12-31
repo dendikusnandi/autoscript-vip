@@ -8,8 +8,8 @@ type ui_header >/dev/null 2>&1 || { echo "Pustaka UI (ui) belum terpasang. Jalan
 SD_DIR="/etc/slowdns"
 SD_CLIENT="$SD_DIR/dnstt-client"
 [ -x "$SD_CLIENT" ] || SD_CLIENT="/opt/autoxray/slowdns/dnstt-client"
-NS_DEFAULT="dns.id.dendikusnandi.tech"
-NS_MYID="dns.id.dendikusnandi.my.id"
+NS_DEFAULT="ns-id.dendikusnandi.tech"
+NS_MYID="ns-id.dendikusnandi.my.id"
 SD_UNITS="server server-hi slowdns-myid slowdns-myid-hi slowdns-ssh-demux slowdns-router"
 
 vps_ip() {

@@ -1,0 +1,63 @@
+# PLAN — Perbaikan & Peningkatan autoscript-vip
+
+## Goal and users
+
+- **Apa:** Menyederhanakan alur subdomain di `setup.sh` (subdomain sendiri atau kode lisensi), memindahkan SlowDNS ke pola NS `ns-<subdomain>` (contoh `sg.own.web.id` → `ns-sg.own.web.id`), dan menyediakan dua web lisensi: web user (`user.own.web.id`) untuk membuat kode lisensi dan web admin privat (`admins.own.web.id`) untuk mengelola semua data.
+- **Untuk siapa:** Pemilik script (admin, satu orang) dan pengguna yang menginstal autoscript-vip di VPS masing-masing.
+- **Berhasil bila:** User memasukkan IP VPS + domain + subdomain di web user, mendapat kode lisensi; di `setup.sh` memilih opsi 2 dan menempelkan kode; setup mengambil subdomain + NS dari web lisensi dan Cloudflare otomatis membuat record `A subdomain → IP VPS` serta `NS ns-<subdomain> → subdomain`. Admin bisa login di web admin dan melakukan CRUD lisensi, domain, pengaturan, serta melihat log.
+
+## Scope
+
+**In scope (Phase 1):**
+- App lisensi baru di `lisensi/` (TypeScript, Express + SQLite `node:sqlite`, React + Vite) dengan database nyata.
+- Web user: input IP VPS, pilih domain, input subdomain → kode lisensi; satu IP hanya bisa satu lisensi dan sudah tersimpan tidak bisa diubah dari web user.
+- Web admin (host `admins.own.web.id`, password dari env `LICENSE_ADMIN_PASSWORD`, tidak ditulis di README): CRUD lisensi, domain, pengaturan, ganti password, log aktivitas.
+- API setup `POST /api/setup/activate`: validasi kode + IP, buat record Cloudflare A + NS otomatis (DNS only), idempotent, status lisensi jadi `active`.
+- `setup.sh`: hapus generator random subdomain lama (`free-XXXXX`); opsi 1 = masukkan subdomain sendiri, opsi 2 = masukkan kode lisensi; NS SlowDNS selalu `ns-<subdomain>`.
+- `slowdns/nameserver`: `NS_DOMAIN` = `ns-<domain>`, `NS_MYID` = `ns-id.dendikusnandi.my.id`.
+- `README.md`: alur subdomain baru, contoh Cloudflare A/NS, cara pakai lisensi; tanpa password admin.
+- Menu 21 (Deristaku) tidak diubah: tetap terpasang dan aksesnya tetap memakai token Cloudflare API.
+- Deploy web lisensi ke VPS `172.235.246.123` (systemd + nginx port 2083 + DNS/Origin Rule Cloudflare) dan verifikasi end-to-end.
+
+**Out of scope (Phase 2–4, belum dikerjakan di run ini):**
+- Phase 2: Upgrade SlowDNS menyeluruh (router menjawab semua tipe DNS apex: NS/SOA/A/AAAA/TXT/CAA, rotasi/ganti key, update `menu/m-slowdns`).
+- Phase 3: Menu versi Dropbear lengkap (pilih versi selain 2017.75, bersihkan file build lama); setup tetap memasang 2017.75.
+- Phase 4: Banner SSH & Dropbear baru, kontak + menu lebih rapi, gambar `gambar/menu.jpg` baru.
+
+## Architecture
+
+- **Stack:** Node 22+ TypeScript strict, Express 5, `node:sqlite` (bawaan Node, tanpa dependensi native), React 19 + Vite, sama seperti `deristaku/`.
+- **Komponen:** `lisensi/src/server` (API + static SPA), `lisensi/web` (SPA user/admin berdasarkan host), `lisensi/src/shared` (tipe + validasi), `lisensi/tests` (`node --test`).
+- **Data model (SQLite `license.db`):**
+  - `domains` (id, name unique, zone_id, active, sort_order, created_at)
+  - `licenses` (id, code unique, ip unique, domain, subdomain, fqdn unique, ns_fqdn unique, status issued|active|revoked, notes, dns_a_id, dns_ns_id, dns_created_at, activated_at, created_at, updated_at)
+  - `settings` (key, value) — judul, deskripsi, kontak, `registration_open`, hash password admin
+  - `events` (id, license_id, type, message, created_at)
+- **API:**
+  - Publik (`user` host): `GET /api/meta`, `POST /api/public/licenses`, `GET /api/public/licenses/lookup?ip=`.
+  - Setup VPS: `POST /api/setup/activate` `{code, ip}` → `{ok, fqdn, ns, status, dns}`.
+  - Admin (hanya host admin, cookie sesi): `/api/admin/login`, `/api/admin/logout`, `/api/admin/licenses` CRUD + `:id/regenerate`, `:id/sync`, `:id/status`, `/api/admin/domains` CRUD, `/api/admin/settings`, `/api/admin/password`, `/api/admin/events`.
+- **Auth boundary:** web user publik tanpa login (dibatasi rate limit + satu IP satu lisensi); admin wajib sesi cookie HttpOnly (HMAC) + host admin; token Cloudflare hanya di server (env `LICENSE_CF_API_TOKEN`).
+- **Aturan di server (bukan klien):** validasi IP/domain/subdomain, keunikan IP & FQDN, pembuatan kode lisensi, pembuatan DNS Cloudflare, status lisensi, rate limit.
+- **Hosting:** VPS `172.235.246.123`, systemd `autoscript-license`, nginx TLS port 2083, Cloudflare proxied + Origin Rule port 2083, SSL zona `full`.
+
+## Risks and assumptions
+
+- Assumed: parent domain utama `own.web.id`; host web user `user.own.web.id` dan admin `admins.own.web.id`; daftar domain awal `own.web.id`, `dendikusnandi.my.id`, `dendikusnandi.tech`.
+- Assumed: record NS SlowDNS = `ns-` + FQDN subdomain (berlaku sama untuk subdomain bertingkat, mis. `a.b.own.web.id` → `ns-a.b.own.web.id`).
+- Token Cloudflare di VPS (`/etc/deristaku/cf-token`) dipakai ulang untuk DNS & Origin Rule; bila kurang izin, pakai Vault `$CLOUDFLARE_API_KEY_API_KEY`.
+- Password admin awal diberikan lewat env saat deploy dan hanya diubah lewat web admin; tidak ditulis di repo/README.
+- Sertifikat origin self-signed (zona `own.web.id` mode SSL `full`), Cloudflare Universal SSL untuk sisi publik.
+
+## Phase 1: Web lisensi + alur subdomain baru
+
+Goal: user bisa membuat kode lisensi di web user, admin mengelola data di web admin, dan `setup.sh` memakai subdomain sendiri atau kode lisensi dengan pola NS `ns-<subdomain>`.
+
+- [x] App `lisensi/` lengkap: SQLite, validasi, API publik/setup/admin, UI user + admin (desain token, mobile-first), tes otomatis
+- [x] `setup.sh`: hapus generator random subdomain lama; opsi 1 subdomain sendiri, opsi 2 kode lisensi; NS = `ns-<subdomain>`
+- [x] `slowdns/nameserver`: `NS_DOMAIN` = `ns-<domain>`, `NS_MYID` = `ns-id.dendikusnandi.my.id`
+- [x] `README.md` diperbarui sesuai alur baru (tanpa password admin)
+- [x] Deploy ke VPS: systemd + nginx 2083 + DNS/Origin Rule Cloudflare; verifikasi end-to-end (buat lisensi → activate → record DNS ada di Cloudflare)
+- [x] `npm run typecheck`, `npm run build`, `npm test` lulus pada kode final; perubahan di-push ke GitHub
+
+Acceptance: membuka `https://user.own.web.id` menampilkan form lisensi yang berfungsi; `https://admins.own.web.id` hanya bisa diakses dengan password admin dan bisa CRUD; memanggil `POST /api/setup/activate` dengan kode menghasilkan record A+NS di Cloudflare; `setup.sh` menampilkan pilihan [1] subdomain sendiri / [2] kode lisensi dan menulis NS `ns-<subdomain>`.

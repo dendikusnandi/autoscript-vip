@@ -115,15 +115,25 @@ else
     echo -e "${OK} IP Address ( ${green}${IP}${NC} )"
 fi
 
-RANDOM_SUBDOMAIN_ZONE="dendikusnandi.my.id"
-RANDOM_SUBDOMAIN_STATE="/etc/xray/random-subdomain.env"
-RANDOM_SUBDOMAIN_API="https://sub.dendikusnandi.my.id/generate"
+# Subdomain: [1] subdomain sendiri, [2] kode lisensi (DNS dibuat otomatis di Cloudflare).
+# SlowDNS NS selalu mengikuti pola ns-<subdomain>: sg.own.web.id -> ns-sg.own.web.id.
+LICENSE_API_URL="${LICENSE_API_URL:-https://user.own.web.id}"
+SUBDOMAIN_STATE="/etc/xray/subdomain.env"
+LICENSE_STATE="/etc/xray/license.env"
 
-json_field() {
-    printf '%s' "$1" | grep -o "\"$2\":\"[^\"]*\"" | head -n1 | cut -d'"' -f4
+ns_domain_for() {
+    printf 'ns-%s\n' "${1%.}"
 }
 
-wait_random_dns() {
+json_str() {
+    printf '%s' "$1" | tr -d '\r\n' | sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" | head -n1
+}
+
+valid_fqdn() {
+    [[ "$1" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$ ]]
+}
+
+wait_public_dns() {
     local i
     for i in $(seq 1 20); do
         if curl -fsS --connect-timeout 5 -H 'accept: application/dns-json' \
@@ -136,56 +146,134 @@ wait_random_dns() {
     return 1
 }
 
-generate_random_subdomain() {
-    local resp ok err number fqdn ns_fqdn
-    if [[ -z "${IP:-}" ]]; then
-        echo -e "${ERROR} IP VPS tidak terdeteksi; tidak bisa membuat record A subdomain random."
-        exit 1
-    fi
-
-    echo -e "${OK} Meminta subdomain random 5 digit..."
-    resp=$(curl -sS --connect-timeout 15 --max-time 60 -X POST \
-        -H "Content-Type: application/json" \
-        -d "{\"ip\":\"${IP}\"}" \
-        "$RANDOM_SUBDOMAIN_API" 2>/dev/null) || resp=""
-
-    ok=$(printf '%s' "$resp" | grep -o '"ok":true' | head -n1)
-    if [[ -z "$ok" ]]; then
-        err=$(json_field "$resp" error)
-        echo -e "${ERROR} Gagal membuat subdomain random: ${err:-layanan tidak bisa dihubungi.}"
-        exit 1
-    fi
-
-    number=$(json_field "$resp" number)
-    fqdn=$(json_field "$resp" domain)
-    ns_fqdn=$(json_field "$resp" slowdns)
-    if [[ -z "$number" || -z "$fqdn" || -z "$ns_fqdn" ]]; then
-        echo -e "${ERROR} Balasan layanan subdomain random tidak lengkap."
-        exit 1
-    fi
-
-    INSTALL_DOMAIN="$fqdn"
+ask_custom_subdomain() {
+    local sub
+    echo -e "${YELLOW}----------------------------------------------------------${NC}"
+    echo -e " Masukkan subdomain yang sudah diarahkan ke IP VPS ini di Cloudflare."
+    echo -e " Contoh: ${green}sg.own.web.id${NC}  →  SlowDNS NS: ${green}ns-sg.own.web.id${NC}"
+    echo -e " Record Cloudflare (DNS only / proxy OFF):"
+    echo -e "   A   sg.own.web.id    -> ${IP:-IP VPS}"
+    echo -e "   NS  ns-sg.own.web.id -> sg.own.web.id"
+    echo -e "${YELLOW}----------------------------------------------------------${NC}"
+    while true; do
+        if ! read -rp " Masukan Subdomain: " sub; then
+            echo -e "${ERROR} Input subdomain dibatalkan."
+            exit 1
+        fi
+        sub=$(printf '%s' "$sub" | tr -d '[:space:]' | tr 'A-Z' 'a-z' | sed 's/\.$//')
+        if ! valid_fqdn "$sub"; then
+            echo -e "${ERROR} Subdomain tidak valid. Contoh: sg.own.web.id"
+            continue
+        fi
+        if [[ "${sub%%.*}" == ns-* ]]; then
+            echo -e "${ERROR} Jangan awali subdomain dengan 'ns-' (dipakai untuk NS SlowDNS)."
+            continue
+        fi
+        INSTALL_DOMAIN="$sub"
+        INSTALL_NS="$(ns_domain_for "$sub")"
+        break
+    done
     mkdir -p /etc/xray
     {
-        echo "RANDOM_SUBDOMAIN_NUMBER=${number}"
-        echo "RANDOM_SUBDOMAIN_ZONE=${RANDOM_SUBDOMAIN_ZONE}"
-        echo "RANDOM_SUBDOMAIN_DOMAIN=${fqdn}"
-        echo "RANDOM_SUBDOMAIN_SLOWDNS=${ns_fqdn}"
-    } > "$RANDOM_SUBDOMAIN_STATE"
-    chmod 600 "$RANDOM_SUBDOMAIN_STATE"
-    echo -e "${OK} Subdomain random dibuat: ${green}${fqdn}${NC}"
-    echo -e "${OK} DNS: ${fqdn} -> ${IP} (abu-abu/DNS only, TTL 5 menit) | SlowDNS NS ${ns_fqdn} -> ${fqdn}"
-    echo -e "${OK} Panel Deristaku / Web Deristaku dipasang terpisah lewat menu [21] Deristaku Panel."
-    wait_random_dns "$fqdn" "$IP" || echo -e "${ERROR} Record ${fqdn} belum terlihat di DNS publik; lanjut dan tunggu propagasi TTL 5 menit bila SSL gagal."
-    return 0
+        echo "SUBDOMAIN_MODE=custom"
+        echo "SUBDOMAIN_DOMAIN=${INSTALL_DOMAIN}"
+        echo "SUBDOMAIN_SLOWDNS=${INSTALL_NS}"
+    } > "$SUBDOMAIN_STATE"
+    chmod 600 "$SUBDOMAIN_STATE"
+    echo -e "${OK} Subdomain   : ${green}${INSTALL_DOMAIN}${NC}"
+    echo -e "${OK} SlowDNS NS  : ${green}${INSTALL_NS}${NC} (pastikan record A & NS sudah ada di Cloudflare, DNS only)"
+    if [[ -n "${IP:-}" ]]; then
+        wait_public_dns "$INSTALL_DOMAIN" "$IP" || echo -e "${ERROR} Record ${INSTALL_DOMAIN} belum terlihat di DNS publik; lanjut dan tunggu propagasi bila SSL gagal."
+    fi
+}
+
+ask_license_subdomain() {
+    local raw body code resp err fqdn ns_fqdn ip_now retry
+    ip_now="${IP:-}"
+    if [[ -z "$ip_now" ]]; then
+        ip_now=$(curl -4 -sS --connect-timeout 10 https://api.ipify.org 2>/dev/null || true)
+    fi
+    if [[ -z "$ip_now" ]]; then
+        echo -e "${ERROR} IP VPS tidak terdeteksi; tidak bisa aktivasi lisensi."
+        exit 1
+    fi
+    echo -e "${YELLOW}----------------------------------------------------------${NC}"
+    echo -e " Masukkan kode lisensi dari web ${green}${LICENSE_API_URL}${NC}"
+    echo -e " Format: DRS-XXXX-XXXX-XXXX (IP VPS: ${ip_now})"
+    echo -e " Saat aktif, record A subdomain dan NS ns-<subdomain> dibuat otomatis di Cloudflare."
+    echo -e "${YELLOW}----------------------------------------------------------${NC}"
+    while true; do
+        if ! read -rp " Kode Lisensi: " code; then
+            echo -e "${ERROR} Input kode lisensi dibatalkan."
+            exit 1
+        fi
+        raw=$(printf '%s' "$code" | tr 'a-z' 'A-Z' | tr -cd 'A-Z0-9')
+        code=""
+        if [[ "$raw" == DRS* ]]; then
+            body="${raw#DRS}"
+            if [[ ${#body} -eq 12 ]]; then
+                code="DRS-${body:0:4}-${body:4:4}-${body:8:4}"
+            fi
+        fi
+        if [[ ! "$code" =~ ^DRS-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$ ]]; then
+            echo -e "${ERROR} Format kode lisensi tidak valid. Contoh: DRS-ABCD-EFGH-JKLM"
+            continue
+        fi
+        echo -e "${OK} Menghubungi server lisensi..."
+        resp=$(curl -sS --connect-timeout 15 --max-time 60 -X POST \
+            -H "Content-Type: application/json" \
+            -d "{\"code\":\"${code}\",\"ip\":\"${ip_now}\"}" \
+            "${LICENSE_API_URL}/api/setup/activate" 2>/dev/null) || resp=""
+        if [[ "$resp" != *'"ok":true'* ]]; then
+            err=$(json_str "$resp" error)
+            echo -e "${ERROR} Aktivasi gagal: ${err:-server lisensi tidak bisa dihubungi.}"
+            if ! read -rp " Coba lagi? [Y/n]: " retry; then
+                echo -e "${ERROR} Instalasi dibatalkan."
+                exit 1
+            fi
+            case "${retry:-y}" in
+                n|N) echo -e "${ERROR} Instalasi dibatalkan."; exit 1 ;;
+                *) continue ;;
+            esac
+        fi
+        fqdn=$(json_str "$resp" fqdn)
+        ns_fqdn=$(json_str "$resp" ns)
+        if [[ -z "$fqdn" || -z "$ns_fqdn" ]]; then
+            echo -e "${ERROR} Balasan server lisensi tidak lengkap."
+            exit 1
+        fi
+        INSTALL_DOMAIN="$fqdn"
+        INSTALL_NS="$ns_fqdn"
+        mkdir -p /etc/xray
+        {
+            echo "SUBDOMAIN_MODE=license"
+            echo "SUBDOMAIN_DOMAIN=${INSTALL_DOMAIN}"
+            echo "SUBDOMAIN_SLOWDNS=${INSTALL_NS}"
+            echo "LICENSE_CODE=${code}"
+            echo "LICENSE_API=${LICENSE_API_URL}"
+        } > "$LICENSE_STATE"
+        chmod 600 "$LICENSE_STATE"
+        cp -f "$LICENSE_STATE" "$SUBDOMAIN_STATE"
+        chmod 600 "$SUBDOMAIN_STATE"
+        echo -e "${OK} Lisensi aktif : ${green}${INSTALL_DOMAIN}${NC}"
+        echo -e "${OK} SlowDNS NS    : ${green}${INSTALL_NS}${NC}"
+        if [[ "$resp" == *'"created":true'* ]]; then
+            echo -e "${OK} Record A & NS dibuat otomatis di Cloudflare. Menunggu DNS publik aktif..."
+        else
+            echo -e "${OK} Record DNS sudah ada. Menunggu DNS publik aktif..."
+        fi
+        wait_public_dns "$INSTALL_DOMAIN" "$ip_now" || echo -e "${ERROR} Record ${INSTALL_DOMAIN} belum terlihat di DNS publik; lanjut dan tunggu propagasi bila SSL gagal."
+        break
+    done
 }
 
 echo ""
 echo -e "${YELLOW}----------------------------------------------------------${NC}"
 echo -e " Pilih jenis subdomain untuk instalasi:"
-echo -e "  ${green}[1]${NC} Masukkan subdomain sendiri (contoh: vpn.domainanda.com)"
-echo -e "  ${green}[2]${NC} Subdomain random free-XXXXX.${RANDOM_SUBDOMAIN_ZONE}"
-echo -e "      (A abu-abu TTL 5 menit + SlowDNS dns.free-XXXXX)"
+echo -e "  ${green}[1]${NC} Masukkan subdomain sendiri (contoh: sg.own.web.id)"
+echo -e "      SlowDNS NS otomatis: ${green}ns-<subdomain>${NC} (ns-sg.own.web.id)"
+echo -e "  ${green}[2]${NC} Pakai kode lisensi dari ${green}${LICENSE_API_URL}${NC}"
+echo -e "      Subdomain + NS SlowDNS + record Cloudflare dibuat otomatis"
 echo -e "${YELLOW}----------------------------------------------------------${NC}"
 DOMAIN_MODE=""
 while true; do
@@ -195,37 +283,25 @@ while true; do
     fi
     case "${DOMAIN_CHOICE//[[:space:]]/}" in
         1) DOMAIN_MODE="custom"; break ;;
-        2) DOMAIN_MODE="random"; break ;;
+        2) DOMAIN_MODE="license"; break ;;
         *) echo -e "${ERROR} Pilihan tidak valid. Ketik 1 atau 2." ;;
     esac
 done
 
 INSTALL_DOMAIN=""
-if [[ "$DOMAIN_MODE" == "random" ]]; then
-    generate_random_subdomain
+INSTALL_NS=""
+if [[ "$DOMAIN_MODE" == "license" ]]; then
+    ask_license_subdomain
 else
-    echo -e "${YELLOW}----------------------------------------------------------${NC}"
-    echo -e " Masukkan domain/subdomain yang sudah mengarah ke IP VPS ini."
-    echo -e " Contoh: vpn.domainanda.com"
-    echo -e "${YELLOW}----------------------------------------------------------${NC}"
-    while true; do
-        if ! read -rp " Masukan Domain: " INSTALL_DOMAIN; then
-            echo -e "${ERROR} Input domain dibatalkan."
-            exit 1
-        fi
-        INSTALL_DOMAIN=$(echo "$INSTALL_DOMAIN" | tr -d '[:space:]')
-        if [[ -n "$INSTALL_DOMAIN" && "$INSTALL_DOMAIN" == *.* ]]; then
-            break
-        fi
-        echo -e "${ERROR} Domain tidak valid. Gunakan format seperti vpn.domain.com"
-    done
+    ask_custom_subdomain
 fi
 
 mkdir -p /var/lib/kyt /etc/xray
 echo "IP=${IP}" > /var/lib/kyt/ipvps.conf
 echo "$INSTALL_DOMAIN" > /etc/xray/domain
 echo "$INSTALL_DOMAIN" > /root/domain
-echo -e "${OK} Domain disimpan: ${green}${INSTALL_DOMAIN}${NC}"
+echo "$INSTALL_NS" > /etc/xray/dns
+echo -e "${OK} Domain disimpan: ${green}${INSTALL_DOMAIN}${NC} | NS SlowDNS: ${green}${INSTALL_NS}${NC}"
 echo -e "${OK} Memulai instalasi otomatis tanpa prompt tambahan..."
 sleep 2
 

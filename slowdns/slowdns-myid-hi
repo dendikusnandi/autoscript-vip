@@ -1,5 +1,5 @@
 [Unit]
-Description=Server SlowDNS (MTU 1232, dns.id.dendikusnandi.my.id)
+Description=Server SlowDNS (MTU 1232, ns-id.dendikusnandi.my.id)
 After=network.target nss-lookup.target
 [Service]
 Type=simple
@@ -7,7 +7,7 @@ User=root
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE
 AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE
 NoNewPrivileges=true
-ExecStart=/etc/slowdns/dnstt-server -udp :5311 -mtu 1232 -privkey-file /etc/slowdns/server.key dns.id.dendikusnandi.my.id 127.0.0.1:2210
+ExecStart=/etc/slowdns/dnstt-server -udp :5311 -mtu 1232 -privkey-file /etc/slowdns/server.key ns-id.dendikusnandi.my.id 127.0.0.1:2210
 Restart=on-failure
 [Install]
 WantedBy=multi-user.target

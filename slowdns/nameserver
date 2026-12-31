@@ -21,8 +21,14 @@ if [[ -z "$DOMAIN_PATH" ]]; then
     echo "Domain belum tersedia di /etc/xray/domain"
     exit 1
 fi
-NS_DOMAIN="dns.${DOMAIN_PATH}"
-NS_MYID="dns.id.dendikusnandi.my.id"
+# Pola NS SlowDNS: ns-<subdomain>, contoh sg.own.web.id -> ns-sg.own.web.id.
+if [ -s /etc/xray/dns ]; then
+    NS_DOMAIN=$(tr -d '[:space:]' </etc/xray/dns)
+fi
+if [[ -z "${NS_DOMAIN:-}" || "$NS_DOMAIN" != ns-* ]]; then
+    NS_DOMAIN="ns-${DOMAIN_PATH}"
+fi
+NS_MYID="ns-id.dendikusnandi.my.id"
 echo "$NS_DOMAIN" >/etc/xray/dns
 
 TMPDIR=$(mktemp -d)

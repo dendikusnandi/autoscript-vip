@@ -27,12 +27,15 @@ Mohon baca sampai selesai sebelum melakukan instalasi!
 ## 🌐 SETTING DOMAIN & SLOWDNS DI CLOUDFLARE
 
 ### 1. Tambahkan DNS Record (Menu DNS → Records)
-*(Contoh: `sg1.domain.com`)*
+*(Contoh subdomain: `sg.own.web.id`)*
 
 | Type | Name | Target | Proxy |
 |------|------|--------|-------|
-| **A** | `sg1` | `IP_VPS` | **DNS Only** (Abu-abu) |
-| **NS** | `dns.sg1` | `sg1.domain.com` | **DNS Only** (SlowDNS) |
+| **A** | `sg` | `IP_VPS` | **DNS Only** (Abu-abu) |
+| **NS** | `ns-sg` | `sg.own.web.id` | **DNS Only** (SlowDNS) |
+
+> Aturan NS SlowDNS selalu: **`ns-<subdomain>` → `<subdomain>`**. Untuk subdomain bertingkat, misalnya `a.b.own.web.id`, NS-nya menjadi `ns-a.b.own.web.id` → `a.b.own.web.id`.
+> Record di atas cukup dibuat untuk opsi **`[1]`** (subdomain sendiri / pointing manual). Untuk opsi **`[2]`** (kode lisensi), kedua record dibuat otomatis oleh server lisensi lewat Cloudflare — tidak perlu tambah manual.
 
 ### 2. Pengaturan SSL/TLS & Network Cloudflare
 - **SSL/TLS:** `FULL`
@@ -79,8 +82,9 @@ apt update -y && apt install -y wget curl ca-certificates && wget -qO setup.sh h
 ```
 
 > ✅ Di awal, pilih jenis subdomain lalu tunggu proses selesai hingga VPS reboot otomatis. Semua proses install berjalan di belakang; tampilan hanya menampilkan nama langkah + timer:
-> - **`[1] Masukkan subdomain sendiri`** — ketik domain/subdomain yang sudah mengarah ke VPS (contoh: `sg1.domain.com`), sama seperti sebelumnya (pointing DNS manual).
-> - **`[2] Subdomain random`** — tanpa input apa pun (token Cloudflare sudah ditangani server), otomatis membuat `free-XXXXX.dendikusnandi.my.id` (A abu-abu/DNS only, TTL 5 menit) dan `dns.free-XXXXX.dendikusnandi.my.id` (SlowDNS). Tidak membuat Web Deristaku.
+> - **`[1] Subdomain sendiri`** — ketik subdomain yang sudah diarahkan ke IP VPS di Cloudflare (contoh: `sg.own.web.id`). SlowDNS otomatis memakai NS `ns-sg.own.web.id`. Pastikan record `A sg` → IP VPS dan `NS ns-sg` → `sg.own.web.id` sudah ada (DNS Only / proxy OFF).
+> - **`[2] Kode lisensi`** — buat dulu kode lisensi di **[https://user.own.web.id](https://user.own.web.id)** dengan cara: masukkan **IP VPS**, pilih **domain**, lalu masukkan **subdomain** (contoh `sg`). Setelah terbentuk, kode `DRS-XXXX-XXXX-XXXX` tidak bisa diubah lagi dari web (satu IP = satu lisensi). Tempel kode itu di `setup.sh` → opsi `[2]`; server lisensi lalu otomatis membuat record `A sg.own.web.id` → IP VPS dan `NS ns-sg.own.web.id` → `sg.own.web.id` (DNS Only) di Cloudflare, dan setup langsung memakai subdomain + NS tersebut. Halaman web juga menampilkan tabel record DNS-nya.
+> - **Web Lisensi User:** [https://user.own.web.id](https://user.own.web.id) — cek lisensi yang sudah ada cukup dengan memasukkan IP VPS.
 > ✅ Panel **Deristaku** & **Web Deristaku** tidak dipasang otomatis oleh `setup.sh`. Pasang lewat menu **[21] DERISTAKU** → `[1] Install / Update Panel` (panel di port `8090`, nginx `2052/2053`). Menu 21 terkunci sampai API key Cloudflare diisi lewat `[7] Token Cloudflare` — setelah itu semua fitur menu terbuka.
 > ✅ Setelah instalasi selesai, file sisa pemasangan (`setup.sh`, source panel/skrip sementara) otomatis dihapus dari `/root` supaya VPS tetap bersih.
 > ✅ Engine **`limit-ip`** (service systemd) otomatis aktif untuk limit IP & kuota Xray dan SSH. Nilai `0` atau tanpa file limit = **unlimited**, pelanggaran dicatat di `/root/log-limit.txt` dan tampil di menu Cek Limit.
@@ -122,14 +126,15 @@ apt update -y && apt install -y wget curl ca-certificates && wget -qO setup.sh h
 - Install/perbaiki: `bash <(curl -fsSL https://raw.githubusercontent.com/dendikusnandi/autoscript-vip/main/slowdns/nameserver)`
 - Reinstall mempertahankan `server.key` dan `server.pub`, jadi Public Key klien tidak berubah.
 - Pastikan DNS record berikut ada di panel DNS (DNS Only / proxy off):
-  - `A` `<domain>` → IP VPS
-  - `NS` `dns.<domain>` → `<domain>`
-- Mode subdomain random `[2]` membuat `A free-XXXXX.dendikusnandi.my.id` (abu-abu, TTL 300) + `NS dns.free-XXXXX.dendikusnandi.my.id` → `free-XXXXX.dendikusnandi.my.id`. Semua NS random itu langsung dilayani router: instance `dnstt-server` khusus domain tersebut dijalankan otomatis saat pertama dipakai (port loopback 5400-5431, idle 10 menit lalu dihentikan). Tidak perlu edit router atau restart service.
+  - `A` `<domain>` → IP VPS (mis. `sg.own.web.id`)
+  - `NS` `ns-<domain>` → `<domain>` (mis. `ns-sg.own.web.id` → `sg.own.web.id`)
+- NS SlowDNS dibaca dari `/etc/xray/dns` (ditulis otomatis oleh `setup.sh`). Bila file itu tidak ada, `slowdns/nameserver` memakai default `ns-<domain>`.
+- Mode opsi `[2]` (kode lisensi): setelah kode diaktivasi saat setup, record `A <subdomain>` dan `NS ns-<subdomain>` langsung dibuat otomatis di Cloudflare lewat server lisensi [https://user.own.web.id](https://user.own.web.id). Tidak perlu membuat atau mengedit record secara manual.
 - Cek log: `journalctl -u slowdns-router -u server -u server-hi -n 50 --no-pager`
 - `slowdns/router.py` bind langsung ke UDP 53 (tanpa NAT REDIRECT, hemat conntrack), memisahkan domain tunnel (tech → 5300/5310, my.id → 5301/5311), menjawab NS/SOA apex (termasuk apex `dns.free-XXXXX`), lalu memilih instance dnstt-server sesuai ukuran EDNS klien:
   - EDNS < 1232 (mis. HTTP Custom di jaringan operator) → instance **MTU 512** agar respons tidak melebihi batas resolver 512 byte.
   - EDNS ≥ 1232 → instance **MTU 1232** agar lebih cepat.
-- Menu `[14] SLOWDNS` menampilkan NS utama, NS random (bila ada), jumlah domain random aktif, dan tes koneksi termasuk domain random.
+- Menu `[14] SLOWDNS` menampilkan NS utama (`ns-<subdomain>`), domain SlowDNS aktif, dan tes koneksi.
 - `slowdns/nameserver` menulis `/etc/sysctl.d/99-slowdns.conf` (conntrack 131072, timeout UDP pendek) dan aturan raw NOTRACK untuk trafik loopback router ↔ dnstt-server (rentang 5300-5599).
 - Instance: `server` + `server-hi` (domain tech), `slowdns-myid` + `slowdns-myid-hi` (domain my.id).
 - `slowdns/ssh-demux.py` (port 2210) memisahkan koneksi tunnel: byte `0x16` (TLS) ke HAProxy 443 (Dropbear 109), lainnya ke OpenSSH 22.
