@@ -16,6 +16,7 @@ export interface Config {
   cfAuthEmail: string;
   cfApiKey: string;
   simulate: boolean;
+  devDual: boolean;
   seedDomains: string[];
   hostModes: Record<string, HostMode>;
 }
@@ -36,7 +37,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const userHost = (env.LICENSE_USER_HOST || 'user.own.web.id').toLowerCase();
   const adminHost = (env.LICENSE_ADMIN_HOST || 'admins.own.web.id').toLowerCase();
   const hostModes: Record<string, HostMode> = { [userHost]: 'user', [adminHost]: 'admin' };
-  if (envBool(env.LICENSE_ALLOW_LOCAL_HOSTS, simulate)) {
+  const allowLocal = envBool(env.LICENSE_ALLOW_LOCAL_HOSTS, simulate);
+  if (allowLocal) {
     for (const host of LOCAL_ADMIN_HOSTS) hostModes[host] = 'admin';
     for (const host of LOCAL_USER_HOSTS) hostModes[host] = 'user';
   }
@@ -55,6 +57,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     cfAuthEmail: env.LICENSE_CF_AUTH_EMAIL || '',
     cfApiKey: env.LICENSE_CF_API_KEY || readSecretFile(env.LICENSE_CF_API_KEY_FILE),
     simulate,
+    devDual: simulate && allowLocal,
     seedDomains: (env.LICENSE_SEED_DOMAINS || 'own.web.id,dendikusnandi.my.id,dendikusnandi.tech')
       .split(',')
       .map((d) => d.trim().toLowerCase())

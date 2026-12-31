@@ -52,13 +52,16 @@ export interface CloudflareAuth {
 
 export class HttpCloudflareClient implements CfClient {
   private readonly baseUrl: string;
+  private readonly fetchImpl: typeof fetch;
 
   constructor(
     private readonly auth: CloudflareAuth,
-    private readonly fetchImpl: typeof fetch = fetch,
+    fetchImpl: typeof fetch = fetch,
     baseUrl = 'https://api.cloudflare.com/client/v4',
   ) {
     this.baseUrl = baseUrl.replace(/\/$/, '');
+    // Jangan panggil fetch sebagai method instance: Workers menolak fetch dengan `this` selain globalThis.
+    this.fetchImpl = (input, init) => fetchImpl.call(globalThis, input, init);
   }
 
   private authHeaders(): Record<string, string> {

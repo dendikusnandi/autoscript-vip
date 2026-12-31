@@ -16,7 +16,7 @@ trap 'rm -rf "$TMP"' EXIT
 MENU_FILES=(
     ui menu addhost addssh addss addtr addvless addws asu autobackup autokill autoreboot
     backup bw ceklim cekss cekssh cektr cekvless cekws clearcache clearlog
-    delexp delss delssh deltr delvless delws fixcert kacuk kontol limitspeed lock m-banner m-deristaku
+    delexp delss delssh deltr delvless delws fixcert kacuk kontol license-check limitspeed lock m-banner m-deristaku
     m-dropbear m-noob m-slowdns m-sshws m-ssws m-system m-trojan m-vless m-vmess member menu-backup online-lib prot
     renewss renewssh renewtr renewvless renewws restart restore run sdo speedtest tendang
     trial trialss trialtr trialvless trialws udepe unlock update-menu xp

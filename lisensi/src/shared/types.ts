@@ -1,4 +1,8 @@
-export type LicenseStatus = 'issued' | 'active' | 'revoked';
+import type { ExpiryUnit } from "./validation.js";
+
+export type LicenseStatus = "issued" | "active" | "revoked";
+export type LicensePlan = "free" | "vip";
+export type SubdomainMode = "custom" | "managed";
 
 export interface DomainInfo {
   id: number;
@@ -7,6 +11,8 @@ export interface DomainInfo {
   active: boolean;
   sortOrder: number;
   createdAt: string;
+  licenseCount?: number;
+  activeLicenseCount?: number;
 }
 
 export interface LicenseInfo {
@@ -19,6 +25,17 @@ export interface LicenseInfo {
   nsFqdn: string;
   status: LicenseStatus;
   notes: string;
+  clientName: string;
+  plan: LicensePlan;
+  subdomainMode: SubdomainMode;
+  lifetime: boolean;
+  expiresAt: string | null;
+  expiryValue: number | null;
+  expiryUnit: ExpiryUnit | null;
+  expired: boolean;
+  paid: boolean;
+  paidAt: string | null;
+  paidAmount: number;
   dnsAId: string | null;
   dnsNsId: string | null;
   dnsCreatedAt: string | null;
@@ -36,6 +53,24 @@ export interface PublicLicenseResult {
   nsFqdn: string;
   status: LicenseStatus;
   createdAt: string;
+  clientName: string;
+  plan: LicensePlan;
+  subdomainMode: SubdomainMode;
+  lifetime: boolean;
+  expiresAt: string | null;
+  expired: boolean;
+  paid: boolean;
+}
+
+export interface PublicLicenseStatus extends PublicLicenseResult {
+  activatedAt: string | null;
+  dnsCreatedAt: string | null;
+  dns: {
+    a: boolean;
+    ns: boolean;
+    checkedAt: string;
+  } | null;
+  dnsCheckError?: string;
 }
 
 export interface EventInfo {
@@ -46,12 +81,17 @@ export interface EventInfo {
   createdAt: string;
 }
 
+export interface LicenseDetail extends LicenseInfo {
+  events: EventInfo[];
+}
+
 export interface PublicSettings {
   siteTitle: string;
   siteDescription: string;
   contactWhatsapp: string;
   contactTelegram: string;
   contactNote: string;
+  announcement: string;
   registrationOpen: boolean;
 }
 
@@ -61,8 +101,33 @@ export interface AdminSettings extends PublicSettings {
   simulate: boolean;
 }
 
+export interface AdminStats {
+  total: number;
+  issued: number;
+  active: number;
+  revoked: number;
+  free: number;
+  vip: number;
+  pendingPayment: number;
+  expired: number;
+  lifetime: number;
+  dnsComplete: number;
+  dnsMissing: number;
+  domains: number;
+  domainsActive: number;
+  licenses7d: number;
+  active7d: number;
+  byDomain: {
+    name: string;
+    active: boolean;
+    total: number;
+    activeTotal: number;
+  }[];
+  recentEvents: EventInfo[];
+}
+
 export interface MetaResponse {
-  mode: 'user' | 'admin';
+  mode: "user" | "admin";
   settings: PublicSettings;
   domains: { name: string }[];
 }
@@ -74,15 +139,40 @@ export interface ActivateResult {
   domain: string;
   subdomain: string;
   status: LicenseStatus;
+  clientName: string;
+  plan: LicensePlan;
+  subdomainMode: SubdomainMode;
+  lifetime: boolean;
+  expiresAt: string | null;
   dns: {
+    managed: boolean;
     created: boolean;
-    aRecord: { name: string; type: 'A'; content: string };
-    nsRecord: { name: string; type: 'NS'; content: string };
+    aRecord?: { name: string; type: "A"; content: string };
+    nsRecord?: { name: string; type: "NS"; content: string };
   };
 }
 
+export type SetupCheckReason =
+  "ok" | "not_found" | "ip" | "revoked" | "expired" | "unpaid";
+
+export interface SetupCheckResult {
+  ok: true;
+  valid: boolean;
+  reason: SetupCheckReason;
+  message: string;
+  status: LicenseStatus | null;
+  clientName: string | null;
+  plan: LicensePlan | null;
+  subdomainMode: SubdomainMode | null;
+  fqdn: string | null;
+  ns: string | null;
+  lifetime: boolean;
+  expiresAt: string | null;
+  expired: boolean;
+}
+
 export interface DnsRecordPlan {
-  type: 'A' | 'NS';
+  type: "A" | "NS";
   name: string;
   content: string;
   proxied: boolean;

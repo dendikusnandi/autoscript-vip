@@ -57,5 +57,22 @@ export function App() {
     return <AdminApp initialSettings={meta.settings} />;
   }
 
+  if (import.meta.env.DEV) {
+    return (
+      <div className="dev-dual">
+        <p className="dev-dual__note">
+          Pratinjau lokal: web user dan panel admin ditampilkan di satu alamat. Di produksi keduanya terpisah per
+          host — web user di <code>user.own.web.id</code>, panel admin di <code>admins.own.web.id</code>.
+        </p>
+        <section aria-label="Web user">
+          <UserApp meta={meta} />
+        </section>
+        <section aria-label="Panel admin">
+          <AdminApp initialSettings={meta.settings} />
+        </section>
+      </div>
+    );
+  }
+
   return <UserApp meta={meta} />;
 }

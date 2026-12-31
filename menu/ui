@@ -481,3 +481,21 @@ _ui_init() {
 }
 
 _ui_init
+
+# Pemeriksaan izin lisensi (IP VPS + masa aktif) untuk setiap menu yang memakai pustaka ini.
+# Dilewati untuk update-menu (agar menu bisa diperbarui) dan pemanggilan non-interaktif (cron).
+_lic_gate_caller="$(basename "${0:-}" 2>/dev/null)"
+case "$_lic_gate_caller" in
+    update-menu | license-check | setup.sh) ;;
+    *)
+        for _lic_file in /usr/local/sbin/license-check /opt/autoxray/menu/license-check "$(dirname "$(readlink -f "${0:-}" 2>/dev/null || echo "$0")")/license-check"; do
+            if [ -f "$_lic_file" ]; then
+                # shellcheck disable=SC1090
+                . "$_lic_file"
+                type license_gate >/dev/null 2>&1 && license_gate
+                break
+            fi
+        done
+        ;;
+esac
+unset _lic_gate_caller _lic_file

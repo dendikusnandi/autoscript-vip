@@ -1,0 +1,379 @@
+#!/bin/bash
+# Pemeriksaan izin lisensi autoscript-vip (IP VPS + masa aktif script).
+# Dipanggil otomatis oleh pustaka menu/ui pada setiap menu, sehingga semua
+# menu (SSH, VMESS, VLESS, Trojan, SlowDNS, dll) ikut memeriksa izin lisensi.
+# Bisa juga dijalankan manual:
+#   license-check            cek izin sekarang
+#   license-check --register pasang / ganti kode lisensi di VPS ini
+
+LICENSE_STATE="${LICENSE_STATE:-/etc/xray/license.env}"
+LICENSE_CACHE="${LICENSE_CACHE:-/etc/xray/license.cache}"
+LICENSE_IP_FILE="${LICENSE_IP_FILE:-/etc/xray/.license_ip}"
+LICENSE_API_DEFAULT="https://user.own.web.id"
+LICENSE_TTL="${LICENSE_TTL:-120}"
+LICENSE_ADMIN_URL="https://admins.own.web.id"
+
+lic_json_str() {
+    printf '%s' "$1" | tr -d '\r\n' | sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" | head -n1
+}
+
+lic_json_true() {
+    printf '%s' "$1" | grep -q "\"$2\"[[:space:]]*:[[:space:]]*true"
+}
+
+lic_json_num() {
+    printf '%s' "$1" | tr -d '\r\n' | sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p" | head -n1
+}
+
+lic_iso_to_epoch() {
+    local iso="$1"
+    [ -n "$iso" ] || return 1
+    date -u -d "$iso" +%s 2>/dev/null && return 0
+    date -u -d "${iso%%.*}" +%s 2>/dev/null
+}
+
+lic_detect_ip() {
+    local ip=""
+    ip=$(curl -4 -sS --connect-timeout 3 --max-time 6 https://api.ipify.org 2>/dev/null | tr -d '[:space:]')
+    if [[ ! "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        ip=$(curl -4 -sS --connect-timeout 3 --max-time 6 https://ipv4.icanhazip.com 2>/dev/null | tr -d '[:space:]')
+    fi
+    if [[ ! "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        ip=$(cat "$LICENSE_IP_FILE" 2>/dev/null | tr -d '[:space:]')
+    fi
+    if [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        printf '%s\n' "$ip" >"$LICENSE_IP_FILE" 2>/dev/null || true
+    fi
+    printf '%s' "$ip"
+}
+
+lic_load_state() {
+    LIC_CODE=""
+    LIC_API="$LICENSE_API_DEFAULT"
+    LIC_CLIENT=""
+    LIC_PLAN=""
+    LIC_MODE=""
+    LIC_DOMAIN=""
+    LIC_SLOWDNS=""
+    LIC_LIFETIME=0
+    LIC_EXPIRES=""
+    if [ -f "$LICENSE_STATE" ]; then
+        # shellcheck disable=SC1090
+        . "$LICENSE_STATE" 2>/dev/null || true
+        LIC_CODE="${LICENSE_CODE:-}"
+        LIC_API="${LICENSE_API:-$LICENSE_API_DEFAULT}"
+        LIC_CLIENT="${LICENSE_CLIENT:-}"
+        LIC_PLAN="${LICENSE_PLAN:-}"
+        LIC_MODE="${LICENSE_MODE:-}"
+        LIC_DOMAIN="${LICENSE_DOMAIN:-}"
+        LIC_SLOWDNS="${LICENSE_SLOWDNS:-}"
+        [ "${LICENSE_LIFETIME:-0}" = "1" ] && LIC_LIFETIME=1 || LIC_LIFETIME=0
+        LIC_EXPIRES="${LICENSE_EXPIRES:-}"
+    fi
+    [ -n "$LIC_API" ] || LIC_API="$LICENSE_API_DEFAULT"
+}
+
+lic_cache_ok() {
+    # cache valid dipakai sebentar supaya menu tetap cepat
+    local now="$1"
+    [ -f "$LICENSE_CACHE" ] || return 1
+    LIC_C_VALID=""; LIC_C_AT=""; LIC_C_IP=""; LIC_C_REASON=""; LIC_C_MESSAGE=""
+    LIC_C_LIFETIME=""; LIC_C_EXPIRES=""
+    # shellcheck disable=SC1090
+    . "$LICENSE_CACHE" 2>/dev/null || return 1
+    [ -n "$LIC_C_AT" ] || return 1
+    [ $((now - LIC_C_AT)) -ge 0 ] || return 1
+    [ $((now - LIC_C_AT)) -le "$LICENSE_TTL" ] || return 1
+    LIC_CACHE_VALID="$LIC_C_VALID"
+    LIC_CACHE_IP="$LIC_C_IP"
+    LIC_CACHE_REASON="$LIC_C_REASON"
+    LIC_CACHE_MESSAGE="$LIC_C_MESSAGE"
+    LIC_CACHE_LIFETIME="$LIC_C_LIFETIME"
+    LIC_CACHE_EXPIRES="$LIC_C_EXPIRES"
+    return 0
+}
+
+lic_write_cache() {
+    local valid="$1" ip="$2" reason="$3" message="$4" lifetime="$5" expires="$6"
+    mkdir -p "$(dirname "$LICENSE_CACHE")" 2>/dev/null || true
+    {
+        printf "LIC_C_VALID='%s'\n" "$valid"
+        printf "LIC_C_AT='%s'\n" "$(date +%s)"
+        printf "LIC_C_IP='%s'\n" "$ip"
+        printf "LIC_C_REASON='%s'\n" "$reason"
+        printf "LIC_C_MESSAGE='%s'\n" "$message"
+        printf "LIC_C_LIFETIME='%s'\n" "$lifetime"
+        printf "LIC_C_EXPIRES='%s'\n" "$expires"
+    } >"$LICENSE_CACHE" 2>/dev/null || true
+    chmod 600 "$LICENSE_CACHE" 2>/dev/null || true
+}
+
+lic_save_state() {
+    local code="$1" fqdn="$2" ns="$3" client="$4" plan="$5" mode="$6" lifetime="$7" expires="$8" api="$9"
+    mkdir -p "$(dirname "$LICENSE_STATE")" 2>/dev/null || true
+    {
+        echo "SUBDOMAIN_MODE=license"
+        echo "SUBDOMAIN_DOMAIN=${fqdn}"
+        echo "SUBDOMAIN_SLOWDNS=${ns}"
+        echo "LICENSE_CODE=${code}"
+        echo "LICENSE_API=${api}"
+        echo "LICENSE_CLIENT=${client}"
+        echo "LICENSE_PLAN=${plan}"
+        echo "LICENSE_MODE=${mode}"
+        echo "LICENSE_DOMAIN=${fqdn}"
+        echo "LICENSE_SLOWDNS=${ns}"
+        echo "LICENSE_LIFETIME=${lifetime}"
+        echo "LICENSE_EXPIRES=${expires}"
+    } >"$LICENSE_STATE"
+    chmod 600 "$LICENSE_STATE"
+    cp -f "$LICENSE_STATE" /etc/xray/subdomain.env 2>/dev/null || true
+    chmod 600 /etc/xray/subdomain.env 2>/dev/null || true
+}
+
+lic_normalize_code() {
+    local raw body
+    raw=$(printf '%s' "$1" | tr 'a-z' 'A-Z' | tr -cd 'A-Z0-9')
+    if [[ "$raw" == DRS* ]]; then
+        body="${raw#DRS}"
+        if [ "${#body}" -eq 12 ]; then
+            printf 'DRS-%s-%s-%s' "${body:0:4}" "${body:4:4}" "${body:8:4}"
+            return 0
+        fi
+    fi
+    return 1
+}
+
+license_check() {
+    # Hasil: return 0 valid, return 1 tidak valid / kedaluwarsa.
+    # Mengisi: LIC_REASON, LIC_MESSAGE, LIC_PLAN, LIC_CLIENT, LIC_EXPIRES, LIC_LIFETIME
+    local now ip resp valid reason message lifetime expires exp_epoch
+    LIC_REASON=""
+    LIC_MESSAGE=""
+    lic_load_state
+    LIC_PLAN="$LIC_PLAN"
+    LIC_CLIENT="$LIC_CLIENT"
+    LIC_EXPIRES="$LIC_EXPIRES"
+    LIC_LIFETIME="$LIC_LIFETIME"
+
+    if [ -z "$LIC_CODE" ]; then
+        LIC_REASON="no_license"
+        LIC_MESSAGE="Lisensi belum terpasang di VPS ini."
+        return 1
+    fi
+    ip="$(lic_detect_ip)"
+    if [ -z "$ip" ]; then
+        LIC_REASON="offline"
+        LIC_MESSAGE="IP publik VPS tidak bisa dideteksi."
+        return 1
+    fi
+    if [[ ! "$LIC_API" =~ ^https?://[A-Za-z0-9._:/-]+$ ]]; then
+        LIC_API="$LICENSE_API_DEFAULT"
+    fi
+    now="$(date +%s)"
+
+    if lic_cache_ok "$now" && [ "$LIC_CACHE_IP" = "$ip" ]; then
+        if [ "$LIC_CACHE_VALID" = "1" ]; then
+            LIC_LIFETIME="${LIC_CACHE_LIFETIME:-0}"
+            LIC_EXPIRES="${LIC_CACHE_EXPIRES:-}"
+            if [ "$LIC_LIFETIME" != "1" ]; then
+                exp_epoch="$(lic_iso_to_epoch "$LIC_EXPIRES" || true)"
+                if [ -n "$exp_epoch" ] && [ "$now" -ge "$exp_epoch" ]; then
+                    LIC_REASON="expired"
+                    LIC_MESSAGE="Masa aktif lisensi sudah habis."
+                    return 1
+                fi
+            fi
+            return 0
+        fi
+        LIC_REASON="$LIC_CACHE_REASON"
+        LIC_MESSAGE="$LIC_CACHE_MESSAGE"
+        license_apply_reason
+        return 1
+    fi
+
+    resp=$(curl -sS --connect-timeout 8 --max-time 20 -X POST \
+        -H "Content-Type: application/json" \
+        -d "{\"code\":\"${LIC_CODE}\",\"ip\":\"${ip}\"}" \
+        "${LIC_API}/api/setup/check" 2>/dev/null) || resp=""
+
+    if [ -z "$resp" ] || [[ "$resp" != *'"valid"'* ]]; then
+        # Server tidak bisa dihubungi: pakai cache terakhir hanya jika masih valid
+        # untuk IP yang sama dan belum lewat masa aktif.
+        if [ -f "$LICENSE_CACHE" ]; then
+            LIC_C_VALID=""; LIC_C_IP=""; LIC_C_LIFETIME=""; LIC_C_EXPIRES=""
+            # shellcheck disable=SC1090
+            . "$LICENSE_CACHE" 2>/dev/null || true
+            if [ "${LIC_C_VALID:-}" = "1" ] && [ "${LIC_C_IP:-}" = "$ip" ]; then
+                LIC_LIFETIME="${LIC_C_LIFETIME:-0}"
+                LIC_EXPIRES="${LIC_C_EXPIRES:-}"
+                if [ "$LIC_LIFETIME" = "1" ]; then
+                    return 0
+                fi
+                exp_epoch="$(lic_iso_to_epoch "$LIC_EXPIRES" || true)"
+                if [ -n "$exp_epoch" ] && [ "$now" -lt "$exp_epoch" ]; then
+                    return 0
+                fi
+            fi
+        fi
+        LIC_REASON="offline"
+        LIC_MESSAGE="Server lisensi (${LIC_API}) tidak bisa dihubungi."
+        return 1
+    fi
+
+    lifetime=0
+    lic_json_true "$resp" "lifetime" && lifetime=1
+    expires="$(lic_json_str "$resp" "expiresAt")"
+    if lic_json_true "$resp" "valid"; then
+        lic_write_cache 1 "$ip" "" "" "$lifetime" "$expires"
+        LIC_LIFETIME="$lifetime"
+        LIC_EXPIRES="$expires"
+        return 0
+    fi
+    valid="$(lic_json_str "$resp" "valid")"
+    reason="$(lic_json_str "$resp" "reason")"
+    message="$(lic_json_str "$resp" "message")"
+    lic_write_cache 0 "$ip" "$reason" "$message" "$lifetime" "$expires"
+    LIC_REASON="${reason:-unknown}"
+    LIC_MESSAGE="$message"
+    license_apply_reason
+    return 1
+}
+
+license_apply_reason() {
+    case "$LIC_REASON" in
+        ip) LIC_MESSAGE="${LIC_MESSAGE:-IP VPS ini tidak sesuai dengan lisensi.}" ;;
+        expired) LIC_MESSAGE="${LIC_MESSAGE:-Masa aktif lisensi sudah habis. Hubungi admin untuk perpanjang.}" ;;
+        unpaid) LIC_MESSAGE="${LIC_MESSAGE:-Paket VIP belum dibayar / menunggu verifikasi admin.}" ;;
+        revoked) LIC_MESSAGE="${LIC_MESSAGE:-Lisensi sudah dicabut oleh admin.}" ;;
+        not_found) LIC_MESSAGE="${LIC_MESSAGE:-Kode lisensi tidak ditemukan.}" ;;
+        *) LIC_MESSAGE="${LIC_MESSAGE:-Lisensi tidak valid.}" ;;
+    esac
+}
+
+license_gate_blocked() {
+    local reason="$1" message="$2" title
+    case "$reason" in
+        expired) title="MASA AKTIF SCRIPT HABIS" ;;
+        unpaid) title="LISENSI VIP BELUM AKTIF" ;;
+        ip) title="IP VPS TIDAK SESUAI LISENSI" ;;
+        revoked) title="LISENSI DICABUT" ;;
+        no_license) title="LISENSI BELUM TERPASANG" ;;
+        offline) title="SERVER LISENSI TIDAK TERHUBUNG" ;;
+        *) title="LISENSI TIDAK VALID" ;;
+    esac
+    printf '\033[0m\033[48;5;189m\033[38;5;124m\n'
+    printf '  +------------------------------------------------------+\n'
+    printf '  |  %-52s|\n' "$title"
+    printf '  +------------------------------------------------------+\n\033[0m'
+    printf '\n  %s\n\n' "$message"
+    if [ "$reason" = "no_license" ]; then
+        printf '  Pasang kode lisensi dari https://user.own.web.id\n'
+        printf '  Jalankan di VPS ini:  license-check --register\n'
+    else
+        printf '  Kode lisensi : %s\n' "$LIC_CODE"
+        printf '  Perpanjang / verifikasi pembayaran: %s\n' "$LICENSE_ADMIN_URL"
+        printf '  Hubungi admin untuk memperpanjang masa aktif script.\n'
+    fi
+    printf '\n'
+}
+
+license_gate() {
+    # Dilewati saat dijalankan non-interaktif (cron / pipa otomatis).
+    [ -t 0 ] || [ -t 1 ] || return 0
+    license_check && return 0
+    license_gate_blocked "$LIC_REASON" "$LIC_MESSAGE"
+    exit 1
+}
+
+license_register() {
+    local ip_now resp code raw err fqdn ns client plan mode lifetime expires retry
+    LIC_CODE=""; LIC_API="$LICENSE_API_DEFAULT"; lic_load_state
+    ip_now="$(lic_detect_ip)"
+    if [ -z "$ip_now" ]; then
+        echo "IP VPS tidak terdeteksi; tidak bisa aktivasi lisensi."
+        return 1
+    fi
+    echo "------------------------------------------------------------"
+    echo " Masukkan kode lisensi dari ${LIC_API}"
+    echo " Format: DRS-XXXX-XXXX-XXXX (IP VPS: ${ip_now})"
+    echo "------------------------------------------------------------"
+    while true; do
+        if ! read -rp " Kode Lisensi: " code; then
+            echo "Input kode lisensi dibatalkan."
+            return 1
+        fi
+        if ! raw="$(lic_normalize_code "$code")"; then
+            echo "Format kode lisensi tidak valid. Contoh: DRS-ABCD-EFGH-JKLM"
+            continue
+        fi
+        code="$raw"
+        echo "Menghubungi server lisensi..."
+        resp=$(curl -sS --connect-timeout 15 --max-time 60 -X POST \
+            -H "Content-Type: application/json" \
+            -d "{\"code\":\"${code}\",\"ip\":\"${ip_now}\"}" \
+            "${LIC_API}/api/setup/activate" 2>/dev/null) || resp=""
+        if [[ "$resp" != *'"ok":true'* ]]; then
+            err="$(lic_json_str "$resp" error)"
+            echo "Aktivasi gagal: ${err:-server lisensi tidak bisa dihubungi.}"
+            read -rp " Coba lagi? [Y/n]: " retry || return 1
+            case "${retry:-y}" in
+                n | N) return 1 ;;
+                *) continue ;;
+            esac
+        fi
+        fqdn="$(lic_json_str "$resp" fqdn)"
+        ns="$(lic_json_str "$resp" ns)"
+        client="$(lic_json_str "$resp" clientName)"
+        plan="$(lic_json_str "$resp" plan)"
+        mode="$(lic_json_str "$resp" subdomainMode)"
+        lifetime=0
+        lic_json_true "$resp" "lifetime" && lifetime=1
+        expires="$(lic_json_str "$resp" expiresAt)"
+        if [ -z "$fqdn" ] || [ -z "$ns" ]; then
+            echo "Balasan server lisensi tidak lengkap."
+            return 1
+        fi
+        lic_save_state "$code" "$fqdn" "$ns" "$client" "$plan" "$mode" "$lifetime" "$expires" "$LIC_API"
+        rm -f "$LICENSE_CACHE" 2>/dev/null || true
+        printf '%s\n' "$fqdn" >/etc/xray/domain
+        printf '%s\n' "$fqdn" >/root/domain
+        printf '%s\n' "$ns" >/etc/xray/dns
+        echo "Lisensi aktif : ${fqdn}"
+        echo "SlowDNS NS    : ${ns}"
+        echo "Klien         : ${client:-$code} (${plan:-free})"
+        if [ "$lifetime" = "1" ]; then
+            echo "Masa aktif    : Lifetime"
+        else
+            echo "Masa aktif    : s/d ${expires:-menunggu verifikasi}"
+        fi
+        if [ "$mode" = "custom" ]; then
+            echo "Record DNS diatur sendiri di Cloudflare:"
+            echo "  A   ${fqdn} -> ${ip_now}"
+            echo "  NS  ${ns} -> ${fqdn}"
+        fi
+        return 0
+    done
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+    case "${1:-}" in
+        --register) license_register ;;
+        --status | "")
+            if license_check; then
+                echo "Lisensi valid: ${LIC_CODE} (${LIC_PLAN:-free}, klien ${LIC_CLIENT:-$LIC_CODE})"
+                if [ "$LIC_LIFETIME" = "1" ]; then
+                    echo "Masa aktif: Lifetime"
+                else
+                    echo "Masa aktif: s/d ${LIC_EXPIRES:-menunggu verifikasi}"
+                fi
+                exit 0
+            fi
+            license_gate_blocked "$LIC_REASON" "$LIC_MESSAGE"
+            exit 1
+            ;;
+        *)
+            echo "Pemakaian: license-check [--status|--register]"
+            exit 2
+            ;;
+    esac
+fi

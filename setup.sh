@@ -114,22 +114,14 @@ else
     echo -e "${OK} IP Address ( ${green}${IP}${NC} )"
 fi
 
-# Subdomain: [1] subdomain sendiri, [2] kode lisensi (DNS dibuat otomatis di Cloudflare).
-# SlowDNS NS selalu mengikuti pola ns-<subdomain>: sg.own.web.id -> ns-sg.own.web.id.
+# Subdomain diambil dari kode lisensi (web user.own.web.id): subdomain, NS SlowDNS,
+# paket, izin IP, dan masa aktif tersimpan di /etc/xray/license.env.
 LICENSE_API_URL="${LICENSE_API_URL:-https://user.own.web.id}"
 SUBDOMAIN_STATE="/etc/xray/subdomain.env"
 LICENSE_STATE="/etc/xray/license.env"
 
-ns_domain_for() {
-    printf 'ns-%s\n' "${1%.}"
-}
-
 json_str() {
     printf '%s' "$1" | tr -d '\r\n' | sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" | head -n1
-}
-
-valid_fqdn() {
-    [[ "$1" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$ ]]
 }
 
 wait_public_dns() {
@@ -145,49 +137,8 @@ wait_public_dns() {
     return 1
 }
 
-ask_custom_subdomain() {
-    local sub
-    echo -e "${YELLOW}----------------------------------------------------------${NC}"
-    echo -e " Masukkan subdomain yang sudah diarahkan ke IP VPS ini di Cloudflare."
-    echo -e " Contoh: ${green}sg.own.web.id${NC}  →  SlowDNS NS: ${green}ns-sg.own.web.id${NC}"
-    echo -e " Record Cloudflare (DNS only / proxy OFF):"
-    echo -e "   A   sg.own.web.id    -> ${IP:-IP VPS}"
-    echo -e "   NS  ns-sg.own.web.id -> sg.own.web.id"
-    echo -e "${YELLOW}----------------------------------------------------------${NC}"
-    while true; do
-        if ! read -rp " Masukan Subdomain: " sub; then
-            echo -e "${ERROR} Input subdomain dibatalkan."
-            exit 1
-        fi
-        sub=$(printf '%s' "$sub" | tr -d '[:space:]' | tr 'A-Z' 'a-z' | sed 's/\.$//')
-        if ! valid_fqdn "$sub"; then
-            echo -e "${ERROR} Subdomain tidak valid. Contoh: sg.own.web.id"
-            continue
-        fi
-        if [[ "${sub%%.*}" == ns-* ]]; then
-            echo -e "${ERROR} Jangan awali subdomain dengan 'ns-' (dipakai untuk NS SlowDNS)."
-            continue
-        fi
-        INSTALL_DOMAIN="$sub"
-        INSTALL_NS="$(ns_domain_for "$sub")"
-        break
-    done
-    mkdir -p /etc/xray
-    {
-        echo "SUBDOMAIN_MODE=custom"
-        echo "SUBDOMAIN_DOMAIN=${INSTALL_DOMAIN}"
-        echo "SUBDOMAIN_SLOWDNS=${INSTALL_NS}"
-    } > "$SUBDOMAIN_STATE"
-    chmod 600 "$SUBDOMAIN_STATE"
-    echo -e "${OK} Subdomain   : ${green}${INSTALL_DOMAIN}${NC}"
-    echo -e "${OK} SlowDNS NS  : ${green}${INSTALL_NS}${NC} (pastikan record A & NS sudah ada di Cloudflare, DNS only)"
-    if [[ -n "${IP:-}" ]]; then
-        wait_public_dns "$INSTALL_DOMAIN" "$IP" || echo -e "${ERROR} Record ${INSTALL_DOMAIN} belum terlihat di DNS publik; lanjut dan tunggu propagasi bila SSL gagal."
-    fi
-}
-
 ask_license_subdomain() {
-    local raw body code resp err fqdn ns_fqdn ip_now retry
+    local raw body code resp err fqdn ns_fqdn ip_now retry mode lifetime expires client plan created
     ip_now="${IP:-}"
     if [[ -z "$ip_now" ]]; then
         ip_now=$(curl -4 -sS --connect-timeout 10 https://api.ipify.org 2>/dev/null || true)
@@ -199,7 +150,8 @@ ask_license_subdomain() {
     echo -e "${YELLOW}----------------------------------------------------------${NC}"
     echo -e " Masukkan kode lisensi dari web ${green}${LICENSE_API_URL}${NC}"
     echo -e " Format: DRS-XXXX-XXXX-XXXX (IP VPS: ${ip_now})"
-    echo -e " Saat aktif, record A subdomain dan NS ns-<subdomain> dibuat otomatis di Cloudflare."
+    echo -e " Subdomain, NS SlowDNS, paket, dan masa aktif mengikuti data lisensi."
+    echo -e " Izin IP dan masa aktif script dicek ulang di setiap menu."
     echo -e "${YELLOW}----------------------------------------------------------${NC}"
     while true; do
         if ! read -rp " Kode Lisensi: " code; then
@@ -241,6 +193,14 @@ ask_license_subdomain() {
             echo -e "${ERROR} Balasan server lisensi tidak lengkap."
             exit 1
         fi
+        client=$(json_str "$resp" clientName)
+        plan=$(json_str "$resp" plan)
+        mode=$(json_str "$resp" subdomainMode)
+        expires=$(json_str "$resp" expiresAt)
+        lifetime=0
+        [[ "$resp" == *'"lifetime":true'* ]] && lifetime=1
+        created=0
+        [[ "$resp" == *'"created":true'* ]] && created=1
         INSTALL_DOMAIN="$fqdn"
         INSTALL_NS="$ns_fqdn"
         mkdir -p /etc/xray
@@ -250,13 +210,30 @@ ask_license_subdomain() {
             echo "SUBDOMAIN_SLOWDNS=${INSTALL_NS}"
             echo "LICENSE_CODE=${code}"
             echo "LICENSE_API=${LICENSE_API_URL}"
+            echo "LICENSE_CLIENT=${client}"
+            echo "LICENSE_PLAN=${plan}"
+            echo "LICENSE_MODE=${mode}"
+            echo "LICENSE_DOMAIN=${INSTALL_DOMAIN}"
+            echo "LICENSE_SLOWDNS=${INSTALL_NS}"
+            echo "LICENSE_LIFETIME=${lifetime}"
+            echo "LICENSE_EXPIRES=${expires}"
         } > "$LICENSE_STATE"
         chmod 600 "$LICENSE_STATE"
         cp -f "$LICENSE_STATE" "$SUBDOMAIN_STATE"
         chmod 600 "$SUBDOMAIN_STATE"
         echo -e "${OK} Lisensi aktif : ${green}${INSTALL_DOMAIN}${NC}"
         echo -e "${OK} SlowDNS NS    : ${green}${INSTALL_NS}${NC}"
-        if [[ "$resp" == *'"created":true'* ]]; then
+        echo -e "${OK} Klien         : ${green}${client:-$code}${NC} (${plan:-free})"
+        if [[ "$lifetime" == "1" ]]; then
+            echo -e "${OK} Masa aktif    : ${green}Lifetime${NC}"
+        else
+            echo -e "${OK} Masa aktif    : ${green}${expires:-menunggu verifikasi}${NC}"
+        fi
+        if [[ "$mode" == "custom" ]]; then
+            echo -e "${OK} Subdomain sendiri: pasang record ini di Cloudflare (DNS only):"
+            echo -e "   A   ${INSTALL_DOMAIN} -> ${ip_now}"
+            echo -e "   NS  ${INSTALL_NS} -> ${INSTALL_DOMAIN}"
+        elif [[ "$created" == "1" ]]; then
             echo -e "${OK} Record A & NS dibuat otomatis di Cloudflare. Menunggu DNS publik aktif..."
         else
             echo -e "${OK} Record DNS sudah ada. Menunggu DNS publik aktif..."
@@ -268,32 +245,14 @@ ask_license_subdomain() {
 
 echo ""
 echo -e "${YELLOW}----------------------------------------------------------${NC}"
-echo -e " Pilih jenis subdomain untuk instalasi:"
-echo -e "  ${green}[1]${NC} Masukkan subdomain sendiri (contoh: sg.own.web.id)"
-echo -e "      SlowDNS NS otomatis: ${green}ns-<subdomain>${NC} (ns-sg.own.web.id)"
-echo -e "  ${green}[2]${NC} Pakai kode lisensi dari ${green}${LICENSE_API_URL}${NC}"
-echo -e "      Subdomain + NS SlowDNS + record Cloudflare dibuat otomatis"
+echo -e " Setup subdomain memakai ${green}kode lisensi${NC} dari ${green}${LICENSE_API_URL}${NC}"
+echo -e " Subdomain, SlowDNS NS, paket, dan masa aktif diatur di web lisensi."
+echo -e " Tidak perlu memasukkan subdomain lagi di sini."
 echo -e "${YELLOW}----------------------------------------------------------${NC}"
-DOMAIN_MODE=""
-while true; do
-    if ! read -rp " Pilih [1/2]: " DOMAIN_CHOICE; then
-        echo -e "${ERROR} Pilihan dibatalkan."
-        exit 1
-    fi
-    case "${DOMAIN_CHOICE//[[:space:]]/}" in
-        1) DOMAIN_MODE="custom"; break ;;
-        2) DOMAIN_MODE="license"; break ;;
-        *) echo -e "${ERROR} Pilihan tidak valid. Ketik 1 atau 2." ;;
-    esac
-done
 
 INSTALL_DOMAIN=""
 INSTALL_NS=""
-if [[ "$DOMAIN_MODE" == "license" ]]; then
-    ask_license_subdomain
-else
-    ask_custom_subdomain
-fi
+ask_license_subdomain
 
 mkdir -p /var/lib/kyt /etc/xray
 echo "IP=${IP}" > /var/lib/kyt/ipvps.conf
@@ -1142,7 +1101,7 @@ function menu(){
     print_install "Memasang Menu Packet"
     mkdir -p /usr/local/sbin /opt/autoxray/menu
     mkdir -p /etc/autoscript-vip
-    MENU_FILES="addhost addss addssh addtr addvless addws asu autobackup autokill autoreboot backup bw ceklim cekss cekssh cektr cekvless cekws clearcache clearlog delexp delss delssh deltr delvless delws fixcert kacuk kontol limitspeed lock m-banner m-deristaku m-dropbear m-noob m-slowdns m-sshws m-ssws m-system m-trojan m-vless m-vmess member menu menu-backup online-lib prot renewss renewssh renewtr renewvless renewws restart restore run sdo speedtest tendang trial trialss trialtr trialvless trialws udepe ui unlock update-menu xp"
+    MENU_FILES="addhost addss addssh addtr addvless addws asu autobackup autokill autoreboot backup bw ceklim cekss cekssh cektr cekvless cekws clearcache clearlog delexp delss delssh deltr delvless delws fixcert kacuk kontol license-check limitspeed lock m-banner m-deristaku m-dropbear m-noob m-slowdns m-sshws m-ssws m-system m-trojan m-vless m-vmess member menu menu-backup online-lib prot renewss renewssh renewtr renewvless renewws restart restore run sdo speedtest tendang trial trialss trialtr trialvless trialws udepe ui unlock update-menu xp"
     for file in $MENU_FILES; do
         fetch_file "menu/$file" "/usr/local/sbin/$file" >/dev/null 2>&1 || { print_error "Menu $file tidak ditemukan"; exit 1; }
         chmod +x "/usr/local/sbin/$file"

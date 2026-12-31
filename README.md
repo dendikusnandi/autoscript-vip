@@ -5,6 +5,7 @@
 ---
 
 ## 📢 PERHATIAN
+
 Mohon baca sampai selesai sebelum melakukan instalasi!
 
 ---
@@ -27,17 +28,22 @@ Mohon baca sampai selesai sebelum melakukan instalasi!
 ## 🌐 SETTING DOMAIN & SLOWDNS DI CLOUDFLARE
 
 ### 1. Tambahkan DNS Record (Menu DNS → Records)
-*(Contoh subdomain: `sg.own.web.id`)*
 
-| Type | Name | Target | Proxy |
-|------|------|--------|-------|
-| **A** | `sg` | `IP_VPS` | **DNS Only** (Abu-abu) |
+_(Contoh subdomain: `sg.own.web.id`)_
+
+| Type   | Name    | Target          | Proxy                  |
+| ------ | ------- | --------------- | ---------------------- |
+| **A**  | `sg`    | `IP_VPS`        | **DNS Only** (Abu-abu) |
 | **NS** | `ns-sg` | `sg.own.web.id` | **DNS Only** (SlowDNS) |
 
 > Aturan NS SlowDNS selalu: **`ns-<subdomain>` → `<subdomain>`**. Untuk subdomain bertingkat, misalnya `a.b.own.web.id`, NS-nya menjadi `ns-a.b.own.web.id` → `a.b.own.web.id`.
-> Record di atas cukup dibuat untuk opsi **`[1]`** (subdomain sendiri / pointing manual). Untuk opsi **`[2]`** (kode lisensi), kedua record dibuat otomatis oleh server lisensi lewat Cloudflare — tidak perlu tambah manual.
+> Ada dua metode subdomain yang dipilih di web lisensi:
+>
+> - **Subdomain sendiri** — Anda membuat record `A` + `NS` di atas sendiri di Cloudflare (DNS Only). Setup tidak perlu memasukkan subdomain lagi; semuanya dibaca dari kode lisensi.
+> - **Domain admin** (khusus paket **VIP**) — pilih domain yang tersedia di web lisensi, isi subdomain, lalu server lisensi otomatis membuat record `A <subdomain>` → IP VPS dan `NS ns-<subdomain>` → `<subdomain>` di Cloudflare cPanel admin saat kode diaktivasi di `setup.sh`.
 
 ### 2. Pengaturan SSL/TLS & Network Cloudflare
+
 - **SSL/TLS:** `FULL`
 - **SSL/TLS Recommender:** `OFF`
 - **gRPC:** `ON`
@@ -49,27 +55,27 @@ Mohon baca sampai selesai sebelum melakukan instalasi!
 
 ## 📊 DAFTAR SERVICE & PORT LENGKAP
 
-| Nama Service                  | Port / Protokol          |
-|-------------------------------|--------------------------|
-| 🔑 OpenSSH                    | 22, 2222, 2223           |
-| 🛡️ Dropbear                  | 109, 143                 |
-| 🌐 SSH WS / Xray WS (HTTP)    | 80, 55, 8880, 2082       |
-| 🔐 SSH WSS / Xray WSS (HTTPS) | 443, 8443, 2087, 2096    |
-| 🚀 Xray Vless WS              | 80 (NTLS) / 443 (TLS)    |
-| 🚀 Xray Vmess WS              | 80 (NTLS) / 443 (TLS)    |
-| 🚀 Xray Trojan WS             | 80 (NTLS) / 443 (TLS)    |
-| 🚀 Xray Shadowsocks WS        | 80 (NTLS) / 443 (TLS)    |
-| 🧬 Xray Vless gRPC            | 443, 8443, 2087, 2096    |
-| 🧬 Xray Vmess gRPC            | 443, 8443, 2087, 2096    |
-| 🧬 Xray Trojan gRPC           | 443, 8443, 2087, 2096    |
-| 🧬 Xray Shadowsocks gRPC      | 443, 8443, 2087, 2096    |
-| 🌍 OpenVPN TCP / UDP          | 1194 / 2200              |
-| 🌍 OpenVPN WS / WSS           | 80 / 443 (`/openvpn`)    |
-| 🟣 NoobzVPNs TCP / SSL        | 8080 / 7443              |
-| 📡 UDP Custom                 | 1-65535 (`36712/UDP`)    |
-| 🎮 BadVPN / UDP Mini          | 7100, 7200, 7300         |
-| 🐢 SlowDNS                    | 53 → 5300 (UDP)          |
-| ⚙️ Nginx Panel / OVPN         | 81 (HTTPS)               |
+| Nama Service                  | Port / Protokol       |
+| ----------------------------- | --------------------- |
+| 🔑 OpenSSH                    | 22, 2222, 2223        |
+| 🛡️ Dropbear                   | 109, 143              |
+| 🌐 SSH WS / Xray WS (HTTP)    | 80, 55, 8880, 2082    |
+| 🔐 SSH WSS / Xray WSS (HTTPS) | 443, 8443, 2087, 2096 |
+| 🚀 Xray Vless WS              | 80 (NTLS) / 443 (TLS) |
+| 🚀 Xray Vmess WS              | 80 (NTLS) / 443 (TLS) |
+| 🚀 Xray Trojan WS             | 80 (NTLS) / 443 (TLS) |
+| 🚀 Xray Shadowsocks WS        | 80 (NTLS) / 443 (TLS) |
+| 🧬 Xray Vless gRPC            | 443, 8443, 2087, 2096 |
+| 🧬 Xray Vmess gRPC            | 443, 8443, 2087, 2096 |
+| 🧬 Xray Trojan gRPC           | 443, 8443, 2087, 2096 |
+| 🧬 Xray Shadowsocks gRPC      | 443, 8443, 2087, 2096 |
+| 🌍 OpenVPN TCP / UDP          | 1194 / 2200           |
+| 🌍 OpenVPN WS / WSS           | 80 / 443 (`/openvpn`) |
+| 🟣 NoobzVPNs TCP / SSL        | 8080 / 7443           |
+| 📡 UDP Custom                 | 1-65535 (`36712/UDP`) |
+| 🎮 BadVPN / UDP Mini          | 7100, 7200, 7300      |
+| 🐢 SlowDNS                    | 53 → 5300 (UDP)       |
+| ⚙️ Nginx Panel / OVPN         | 81 (HTTPS)            |
 
 ---
 
@@ -81,13 +87,16 @@ Login ke VPS Anda sebagai **root** (`sudo -i`), lalu salin dan jalankan kode ber
 apt update -y && apt install -y wget curl ca-certificates && wget -qO setup.sh https://raw.githubusercontent.com/dendikusnandi/autoscript-vip/main/setup.sh && chmod +x setup.sh && ./setup.sh
 ```
 
-> ✅ Di awal, pilih jenis subdomain lalu tunggu proses selesai hingga VPS reboot otomatis. Semua proses install berjalan di belakang; tampilan hanya menampilkan nama langkah + timer:
-> - **`[1] Subdomain sendiri`** — ketik subdomain yang sudah diarahkan ke IP VPS di Cloudflare (contoh: `sg.own.web.id`). SlowDNS otomatis memakai NS `ns-sg.own.web.id`. Pastikan record `A sg` → IP VPS dan `NS ns-sg` → `sg.own.web.id` sudah ada (DNS Only / proxy OFF).
-> - **`[2] Kode lisensi`** — buat dulu kode lisensi di **[https://user.own.web.id](https://user.own.web.id)** dengan cara: masukkan **IP VPS**, pilih **domain**, lalu masukkan **subdomain** (contoh `sg`). Setelah terbentuk, kode `DRS-XXXX-XXXX-XXXX` tidak bisa diubah lagi dari web (satu IP = satu lisensi). Tempel kode itu di `setup.sh` → opsi `[2]`; server lisensi lalu otomatis membuat record `A sg.own.web.id` → IP VPS dan `NS ns-sg.own.web.id` → `sg.own.web.id` (DNS Only) di Cloudflare, dan setup langsung memakai subdomain + NS tersebut. Halaman web juga menampilkan tabel record DNS-nya.
-> - **Web Lisensi User:** [https://user.own.web.id](https://user.own.web.id) — cek lisensi yang sudah ada cukup dengan memasukkan IP VPS.
-> ✅ Panel **Deristaku** & **Web Deristaku** tidak dipasang otomatis oleh `setup.sh`. Pasang lewat menu **[21] DERISTAKU** → `[1] Install / Update Panel` (panel di port `8090`, nginx `2052/2053`). Menu 21 terkunci sampai API key Cloudflare diisi lewat `[7] Token Cloudflare` — setelah itu semua fitur menu terbuka.
-> ✅ Setelah instalasi selesai, file sisa pemasangan (`setup.sh`, source panel/skrip sementara) otomatis dihapus dari `/root` supaya VPS tetap bersih.
-> ✅ Engine **`limit-ip`** (service systemd) otomatis aktif untuk limit IP & kuota Xray dan SSH. Nilai `0` atau tanpa file limit = **unlimited**, pelanggaran dicatat di `/root/log-limit.txt` dan tampil di menu Cek Limit.
+> ✅ Di awal, `setup.sh` **hanya meminta kode lisensi** (format `DRS-XXXX-XXXX-XXXX`) — tidak perlu memilih atau mengetik subdomain lagi. Subdomain, NS SlowDNS, paket, izin IP, dan masa aktif diambil dari data lisensi:
+>
+> - **Buat lisensi dulu di [https://user.own.web.id](https://user.own.web.id):** isi **Nama klien** (huruf kecil + angka, tanpa spasi; otomatis dirapikan, contoh `Dendi Kusnandi` → `dendikusnandi`), **IP VPS**, **Paket**, **Masa aktif** (khusus VIP), dan **Metode subdomain** (Subdomain sendiri / Domain admin). Kode `DRS-XXXX-XXXX-XXXX` yang terbentuk dipakai di `setup.sh`; satu IP = satu lisensi.
+> - **Paket Gratis** — masa aktif **7 hari**, metode wajib **subdomain sendiri** (anda membuat record `A` + `NS` di Cloudflare sendiri). **Paket VIP** — berbayar (verifikasi pembayaran oleh admin di web admin), masa aktif **custom** (menit / jam / hari / minggu / bulan / tahun) atau **Lifetime**, boleh memakai **Domain admin** (DNS dibuat otomatis di Cloudflare saat aktivasi).
+> - **Login VIP di web user** — masuk dengan kode lisensi untuk melihat status paket, masa aktif, dan mengubah nama klien / subdomain sendiri.
+> - **Izin IP + masa aktif di semua menu** — setiap menu (SSH, VMess, VLESS, Trojan, SlowDNS, dll) memeriksa IP VPS dan masa aktif lewat `POST /api/setup/check`. Bila kedaluwarsa, IP tidak sesuai, lisensi dicabut, atau paket VIP belum dibayar, menu diblokir dan menampilkan pesan untuk menghubungi admin / memperpanjang. Status manual: `license-check`; pasang/ganti kode di VPS yang sudah terpasang: `license-check --register`.
+> - **Web Lisensi User:** [https://user.own.web.id](https://user.own.web.id) — buat lisensi, cek status lisensi dengan IP VPS, cek status DNS, login VIP, dan baca FAQ. Web admin privat ada di [https://admins.own.web.id](https://admins.own.web.id) — full akses CRUD: lisensi (paket, metode subdomain, masa aktif, nominal bayar), verifikasi pembayaran VIP, perpanjang masa aktif, domain, pengaturan situs, ganti password, log aktivitas. Kedua web berjalan di **Cloudflare Workers + D1** (tanpa server VPS).
+>   ✅ Panel **Deristaku** & **Web Deristaku** tidak dipasang otomatis oleh `setup.sh`. Pasang lewat menu **[21] DERISTAKU** → `[1] Install / Update Panel` (panel di port `8090`, nginx `2052/2053`). Menu 21 terkunci sampai API key Cloudflare diisi lewat `[7] Token Cloudflare` — setelah itu semua fitur menu terbuka.
+>   ✅ Setelah instalasi selesai, file sisa pemasangan (`setup.sh`, source panel/skrip sementara) otomatis dihapus dari `/root` supaya VPS tetap bersih.
+>   ✅ Engine **`limit-ip`** (service systemd) otomatis aktif untuk limit IP & kuota Xray dan SSH. Nilai `0` atau tanpa file limit = **unlimited**, pelanggaran dicatat di `/root/log-limit.txt` dan tampil di menu Cek Limit.
 
 ---
 
@@ -118,6 +127,7 @@ apt update -y && apt install -y wget curl ca-certificates && wget -qO setup.sh h
 - 🎨 **Menu Warna Cerah** — satu tema tetap yang rapi & berwarna (latar terang, teks jelas, badge warna berganti tiap bagian); menu warna terpisah sudah dihapus karena warna tidak diubah dari menu
 - 🧭 **Menu Utama 21 opsi** — info akun & **user online** (OpenSSH, Dropbear, OpenVPN) tampil di menu utama, opsi `[11] UPDATE MENU` mengunduh semua menu langsung dari URL GitHub
 - 🛡️ **Limit IP & Kuota aktif** — `limit-ip` (service systemd) menegakkan limit IP/multi-login dan kuota untuk Xray (vmess/vless/trojan/shadowsocks) dan SSH; `0` = unlimited, pelanggaran tampil di `/root/log-limit.txt` dan menu Cek Limit
+- 🔐 **Lisensi IP + masa aktif** — `setup.sh` cukup memasukkan kode lisensi; semua menu memeriksa IP VPS dan masa aktif (7 hari untuk paket gratis, custom/Lifetime untuk VIP) lewat `menu/license-check` dan memblokir akses bila kedaluwarsa atau belum dibayar
 
 ---
 
@@ -129,7 +139,7 @@ apt update -y && apt install -y wget curl ca-certificates && wget -qO setup.sh h
   - `A` `<domain>` → IP VPS (mis. `sg.own.web.id`)
   - `NS` `ns-<domain>` → `<domain>` (mis. `ns-sg.own.web.id` → `sg.own.web.id`)
 - NS SlowDNS dibaca dari `/etc/xray/dns` (ditulis otomatis oleh `setup.sh`). Bila file itu tidak ada, `slowdns/nameserver` memakai default `ns-<domain>`.
-- Mode opsi `[2]` (kode lisensi): setelah kode diaktivasi saat setup, record `A <subdomain>` dan `NS ns-<subdomain>` langsung dibuat otomatis di Cloudflare lewat server lisensi [https://user.own.web.id](https://user.own.web.id). Tidak perlu membuat atau mengedit record secara manual.
+- Lisensi dengan metode **Domain admin** (VIP): saat kode diaktivasi di `setup.sh`, record `A <subdomain>` dan `NS ns-<subdomain>` langsung dibuat otomatis di Cloudflare lewat web lisensi [https://user.own.web.id](https://user.own.web.id) (Cloudflare Workers + D1, tanpa VPS). Lisensi dengan metode **Subdomain sendiri**: record `A` + `NS` di atas dibuat manual di Cloudflare (DNS Only).
 - Cek log: `journalctl -u slowdns-router -u server -u server-hi -n 50 --no-pager`
 - `slowdns/router.py` bind langsung ke UDP 53 (tanpa NAT REDIRECT, hemat conntrack), memisahkan domain tunnel (tech → 5300/5310, my.id → 5301/5311), lalu memilih instance dnstt-server sesuai ukuran EDNS klien:
   - EDNS < 1232 (mis. HTTP Custom di jaringan operator) → instance **MTU 512** agar respons tidak melebihi batas resolver 512 byte.

@@ -96,6 +96,25 @@ export async function assertDnsAvailable(cf: CfClient, zoneId: string, target: D
   }
 }
 
+export interface DnsStatusResult {
+  a: boolean;
+  ns: boolean;
+  checkedAt: string;
+}
+
+/** Cek apakah record A (subdomain → IP) dan NS (ns-subdomain → subdomain) masih ada di Cloudflare. */
+export async function checkLicenseDns(cf: CfClient, zoneId: string, target: DnsTarget): Promise<DnsStatusResult> {
+  const [aRecords, nsRecords] = await Promise.all([
+    cf.listRecords(zoneId, target.fqdn),
+    cf.listRecords(zoneId, target.nsFqdn),
+  ]);
+  const a = aRecords.some((r) => r.type === 'A' && r.content === target.ip);
+  const ns = nsRecords.some(
+    (r) => r.type === 'NS' && r.content.toLowerCase().replace(/\.$/, '') === target.fqdn.toLowerCase(),
+  );
+  return { a, ns, checkedAt: new Date().toISOString() };
+}
+
 export async function removeLicenseDns(
   cf: CfClient,
   zoneId: string,

@@ -9,7 +9,8 @@
 ## Scope
 
 **In scope (Phase 1):**
-- App lisensi baru di `lisensi/` (TypeScript, Express + SQLite `node:sqlite`, React + Vite) dengan database nyata.
+
+- App lisensi baru di `lisensi/` (TypeScript, React + Vite) dengan database nyata; hosting dipindah ke Cloudflare Workers + D1 di Phase 5.
 - Web user: input IP VPS, pilih domain, input subdomain → kode lisensi; satu IP hanya bisa satu lisensi dan sudah tersimpan tidak bisa diubah dari web user.
 - Web admin (host `admins.own.web.id`, password dari env `LICENSE_ADMIN_PASSWORD`, tidak ditulis di README): CRUD lisensi, domain, pengaturan, ganti password, log aktivitas.
 - API setup `POST /api/setup/activate`: validasi kode + IP, buat record Cloudflare A + NS otomatis (DNS only), idempotent, status lisensi jadi `active`.
@@ -20,13 +21,14 @@
 - Deploy web lisensi ke VPS `172.235.246.123` (systemd + nginx port 2083 + DNS/Origin Rule Cloudflare) dan verifikasi end-to-end.
 
 **In scope (Phase 2–4):**
+
 - Phase 2: Upgrade SlowDNS menyeluruh (router menjawab semua tipe DNS apex: NS/SOA/A/AAAA/TXT/CAA/ANY, rotasi/ganti key aman, update `menu/m-slowdns`).
 - Phase 3: Menu versi Dropbear lengkap (pilih versi selain 2017.75, bersihkan file build lama); setup tetap memasang 2017.75.
 - Phase 4: Banner SSH & Dropbear baru, kontak + footer menu lebih rapi, gambar `gambar/menu.jpg` baru.
 
 ## Architecture
 
-- **Stack:** Node 22+ TypeScript strict, Express 5, `node:sqlite` (bawaan Node, tanpa dependensi native), React 19 + Vite, sama seperti `deristaku/`.
+- **Stack:** TypeScript strict, Cloudflare Worker (`fetch` handler + WebCrypto) + D1 + Assets, React 19 + Vite; `node:sqlite` hanya untuk tes dan dev lokal.
 - **Komponen:** `lisensi/src/server` (API + static SPA), `lisensi/web` (SPA user/admin berdasarkan host), `lisensi/src/shared` (tipe + validasi), `lisensi/tests` (`node --test`).
 - **Data model (SQLite `license.db`):**
   - `domains` (id, name unique, zone_id, active, sort_order, created_at)
@@ -39,7 +41,7 @@
   - Admin (hanya host admin, cookie sesi): `/api/admin/login`, `/api/admin/logout`, `/api/admin/licenses` CRUD + `:id/regenerate`, `:id/sync`, `:id/status`, `/api/admin/domains` CRUD, `/api/admin/settings`, `/api/admin/password`, `/api/admin/events`.
 - **Auth boundary:** web user publik tanpa login (dibatasi rate limit + satu IP satu lisensi); admin wajib sesi cookie HttpOnly (HMAC) + host admin; token Cloudflare hanya di server (env `LICENSE_CF_API_TOKEN`).
 - **Aturan di server (bukan klien):** validasi IP/domain/subdomain, keunikan IP & FQDN, pembuatan kode lisensi, pembuatan DNS Cloudflare, status lisensi, rate limit.
-- **Hosting:** VPS `172.235.246.123`, systemd `autoscript-license`, nginx TLS port 2083, Cloudflare proxied + Origin Rule port 2083, SSL zona `full`.
+- **Hosting:** Cloudflare Worker `autoscript-license` (custom domain `user.own.web.id` & `admins.own.web.id`, DNS `AAAA 100::` proxied) + D1 `autoscript-license` + Assets `dist/web`; tanpa VPS. Aset SPA dilayani `ASSETS`, `/api/*` lewat Worker (`run_worker_first`).
 
 ## Risks and assumptions
 
@@ -95,3 +97,33 @@ Goal: banner SSH & Dropbear rapi, kontak dan footer menu konsisten, gambar menu 
 - [x] Verifikasi sintaks (`py_compile`, `bash -n`), tes lisensi tetap lulus, push ke GitHub
 
 Acceptance: login SSH & Dropbear menampilkan banner baru; footer semua menu seragam; `gambar/menu.jpg` menampilkan menu terbaru.
+
+## Phase 5: Hosting Cloudflare Workers + D1 (tanpa VPS)
+
+Goal: web lisensi user & admin berjalan tanpa server VPS, dengan fitur dan data lama tetap utuh.
+
+- [x] Server dipindah dari Express + `node:sqlite` ke Cloudflare Worker (`fetch` handler, WebCrypto PBKDF2 + HMAC sesi) + D1 (`wrangler.toml`, `migrations/0001_init.sql`, `src/server/worker.ts`)
+- [x] Fitur baru: status DNS publik (`GET /api/public/licenses/status`), pengumuman di meta user, ringkasan admin + tes koneksi Cloudflare, filter & export CSV lisensi, sinkron DNS semua lisensi, detail lisensi + riwayat, filter tipe & jumlah log
+- [x] UI user & admin diperbarui (mobile-first, hero langkah, FAQ, kartu status DNS, tab Ringkasan, modal detail) dan dicek di browser 390/1280 px
+- [x] D1 `autoscript-license` dibuat, skema + data VPS lama (3 domain, 1 lisensi, 7 settings, 17 event) dimigrasikan
+- [x] `lisensi/deploy/install.sh` (deploy Worker) dan `lisensi/deploy/migrate-vps-data.sh` (SQLite VPS → D1), `lisensi/README.md`
+- [x] Deploy Worker + pindah DNS `user.own.web.id` & `admins.own.web.id` ke Worker custom domain, lalu verifikasi live. Catatan deploy: `routes` di `wrangler.toml` harus di luar `[vars]` (kalau tidak, wrangler membacanya sebagai env var dan custom domain tidak terpasang); `fetch` di `HttpCloudflareClient` dipanggil dengan `this = globalThis` (Workers menolak `Illegal invocation`); hash admin lama `scrypt$...` diganti ke `pbkdf2$...` (otomatis bila secret `ADMIN_PASSWORD` diisi).
+- [x] `npm run typecheck`, `npm test` (20 tes), `npm run build` lulus pada kode final
+
+Acceptance: `https://user.own.web.id` dan `https://admins.own.web.id` dilayani Worker (tanpa VPS), data lama tampil di admin, dan pembuatan lisensi tetap membuat record DNS otomatis.
+
+## Phase 6: Lisensi berizin (nama klien, paket gratis/VIP, masa aktif, metode subdomain)
+
+Goal: setiap lisensi membawa izin IP + masa aktif + metode subdomain; `setup.sh` hanya meminta kode lisensi; semua menu memeriksa izin tersebut.
+
+- [x] Data model `licenses` + migrasi `lisensi/migrations/0002_license_permissions.sql`: `client_name`, `plan` (free|vip), `subdomain_mode` (custom|managed), `lifetime`, `expires_at`, `expiry_value`, `expiry_unit`, `paid`, `paid_at`, `paid_amount`
+- [x] Validasi bersama `lisensi/src/shared/validation.ts`: `sanitizeClientName` (huruf kecil + angka, tanpa spasi), durasi masa aktif (menit/jam/hari/minggu/bulan/tahun, kalender benar), Lifetime, FQDN & NS SlowDNS
+- [x] API: buat lisensi publik (gratis 7 hari wajib subdomain sendiri; VIP custom/Lifetime, belum dibayar sampai diverifikasi admin; metode domain admin khusus VIP), `POST /api/setup/check` (cek IP + masa aktif + bayar + status), `POST /api/setup/activate` memakai cek yang sama, login VIP (`/api/public/vip/*`) untuk lihat status & edit nama klien / subdomain sendiri, admin CRUD + `POST :id/approve` (verifikasi bayar + aktivasi masa aktif) + `POST :id/extend` (perpanjang dari tanggal kedaluwarsa berjalan, atau Lifetime)
+- [x] UI user: form nama klien (auto-lowercase tanpa spasi), paket Gratis/VIP, masa aktif custom/Lifetime, metode subdomain sendiri/domain admin, panel login VIP
+- [x] UI admin: field baru (klien, paket, masa aktif, metode, pembayaran), verifikasi bayar, perpanjang, filter paket, ringkasan VIP/belum bayar/kedaluwarsa/lifetime
+- [x] `setup.sh`: hanya meminta kode lisensi (tidak ada pilihan/masukan subdomain lagi); data izin, subdomain, NS, paket, masa aktif disimpan di `/etc/xray/license.env`
+- [x] `menu/license-check` + hook di `menu/ui`: semua menu memeriksa IP VPS + masa aktif (`POST /api/setup/check`, cache 120 detik, lewat untuk cron/non-interaktif); kedaluwarsa / IP beda / dicabut / VIP belum bayar → menu diblokir dengan pesan hubungi admin; `license-check --register` untuk pasang/ganti kode di VPS yang sudah terpasang
+- [x] README + PLAN diperbarui (tanpa password admin)
+- [ ] Tes + deploy: `npm run typecheck`, `npm test`, `npm run build`, `bash -n`, migrasi D1 0002 + deploy Worker, cek live API, commit/push
+
+Acceptance: `setup.sh` hanya meminta kode lisensi; lisensi gratis berlaku 7 hari dengan subdomain sendiri; lisensi VIP berbayar bisa custom durasi/Lifetime dan domain admin; menu memblokir akses saat masa aktif habis atau IP tidak sesuai dan menampilkan arahan hubungi admin; admin bisa verifikasi pembayaran dan memperpanjang.

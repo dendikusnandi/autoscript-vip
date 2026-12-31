@@ -1,0 +1,26 @@
+name = "autoscript-license"
+main = "src/server/worker.ts"
+compatibility_date = "2026-12-01"
+workers_dev = false
+
+# Domain kustom: dipasang otomatis oleh wrangler saat deploy (DNS record dibuat ulang di Cloudflare).
+routes = [
+  { pattern = "user.own.web.id", custom_domain = true },
+  { pattern = "admins.own.web.id", custom_domain = true },
+]
+
+[assets]
+directory = "./dist/web"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "autoscript-license"
+database_id = "0023eb19-fa0f-4777-aac7-c5655e7b8d44"
+
+[vars]
+USER_HOST = "user.own.web.id"
+ADMIN_HOST = "admins.own.web.id"
+SEED_DOMAINS = "own.web.id,dendikusnandi.my.id,dendikusnandi.tech"

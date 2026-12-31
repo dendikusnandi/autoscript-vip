@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Web lisensi autoscript-vip - buat kode lisensi subdomain & SlowDNS, kelola domain dan lisensi",
+  "description": "Web lisensi autoscript-vip - buat kode lisensi subdomain & SlowDNS, kelola domain dan lisensi (Cloudflare Workers + D1)",
   "engines": {
     "node": ">=22.13"
   },
@@ -14,21 +14,24 @@
     "start": "node dist/server/server/index.js",
     "seed": "tsx src/server/seed-cli.ts",
     "typecheck": "tsc --noEmit -p tsconfig.server.json && tsc --noEmit -p tsconfig.web.json",
-    "test": "LICENSE_SIMULATE=1 node --import tsx --test tests/*.test.ts"
+    "test": "LICENSE_SIMULATE=1 node --import tsx --test tests/*.test.ts",
+    "cf:dev": "wrangler dev --port 8787",
+    "db:migrate:local": "wrangler d1 execute autoscript-license --local --file=migrations/0001_init.sql",
+    "db:migrate:remote": "wrangler d1 execute autoscript-license --remote --file=migrations/0001_init.sql",
+    "deploy": "npm run build && wrangler deploy"
   },
   "dependencies": {
-    "express": "^5.1.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },
   "devDependencies": {
-    "@types/express": "^5.0.0",
     "@types/node": "^24.0.0",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
     "@vitejs/plugin-react": "^4.3.4",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
-    "vite": "^6.0.7"
+    "vite": "^6.0.7",
+    "wrangler": "^4.177.0"
   }
 }
