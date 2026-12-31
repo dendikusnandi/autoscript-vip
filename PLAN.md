@@ -19,10 +19,10 @@
 - Menu 21 (Deristaku) tidak diubah: tetap terpasang dan aksesnya tetap memakai token Cloudflare API.
 - Deploy web lisensi ke VPS `172.235.246.123` (systemd + nginx port 2083 + DNS/Origin Rule Cloudflare) dan verifikasi end-to-end.
 
-**Out of scope (Phase 2–4, belum dikerjakan di run ini):**
-- Phase 2: Upgrade SlowDNS menyeluruh (router menjawab semua tipe DNS apex: NS/SOA/A/AAAA/TXT/CAA, rotasi/ganti key, update `menu/m-slowdns`).
+**In scope (Phase 2–4):**
+- Phase 2: Upgrade SlowDNS menyeluruh (router menjawab semua tipe DNS apex: NS/SOA/A/AAAA/TXT/CAA/ANY, rotasi/ganti key aman, update `menu/m-slowdns`).
 - Phase 3: Menu versi Dropbear lengkap (pilih versi selain 2017.75, bersihkan file build lama); setup tetap memasang 2017.75.
-- Phase 4: Banner SSH & Dropbear baru, kontak + menu lebih rapi, gambar `gambar/menu.jpg` baru.
+- Phase 4: Banner SSH & Dropbear baru, kontak + footer menu lebih rapi, gambar `gambar/menu.jpg` baru.
 
 ## Architecture
 
@@ -61,3 +61,37 @@ Goal: user bisa membuat kode lisensi di web user, admin mengelola data di web ad
 - [x] `npm run typecheck`, `npm run build`, `npm test` lulus pada kode final; perubahan di-push ke GitHub
 
 Acceptance: membuka `https://user.own.web.id` menampilkan form lisensi yang berfungsi; `https://admins.own.web.id` hanya bisa diakses dengan password admin dan bisa CRUD; memanggil `POST /api/setup/activate` dengan kode menghasilkan record A+NS di Cloudflare; `setup.sh` menampilkan pilihan [1] subdomain sendiri / [2] kode lisensi dan menulis NS `ns-<subdomain>`.
+
+## Phase 2: Upgrade SlowDNS
+
+Goal: router menjawab semua tipe DNS di apex tunnel dan kunci bisa diganti dengan aman.
+
+- [x] `slowdns/router.py`: jawaban apex NS, SOA, A (IP publik), AAAA, ANY, NODATA+SOA untuk tipe lain, REFUSED untuk AXFR/IXFR; IP publik dari env/file `/etc/slowdns/public-ip` dengan fallback rute lokal
+- [x] `slowdns/nameserver`: menulis `/etc/slowdns/public-ip` dan `/etc/slowdns/public-ipv6` saat install
+- [x] `menu/m-slowdns`: hapus info NS random, tampilkan pola `ns-<subdomain>`, opsi 5 ganti kunci (atomik + verifikasi layanan), opsi 6 cek semua tipe DNS apex
+- [x] `README.md`: dokumentasi SlowDNS, apex semua tipe, cara ganti kunci
+
+Acceptance: query NS/SOA/A/AAAA/TXT/CAA/MX/ANY ke router dijawab otoritatif dengan benar; ganti key membuat kunci baru dan semua layanan aktif.
+
+## Phase 3: Menu versi Dropbear
+
+Goal: pengguna bisa memilih versi Dropbear dan VPS tetap bersih dari sisa build.
+
+- [x] `media/dropbear-install.sh`: installer multi-versi (2017.75 dst), mirror resmi + fallback GitHub, hold paket apt, bersihkan sisa build/arsip/log, pasang banner Dropbear
+- [x] `media/dropbear-2017.sh`: tetap kompatibel untuk `setup.sh`, meneruskan ke installer multi-versi
+- [x] `menu/m-dropbear`: daftar 8 versi + input versi manual + bersihkan file lama; terdaftar di `menu/update-menu` dan `setup.sh`
+- [x] `menu/m-system` opsi 7 diarahkan ke `m-dropbear`; `setup.sh` tetap memasang 2017.75
+
+Acceptance: menu menampilkan versi terpasang, instalasi versi lain berhasil dan `dropbear -V` sesuai, file build lama hilang.
+
+## Phase 4: Banner, kontak, menu, gambar
+
+Goal: banner SSH & Dropbear rapi, kontak dan footer menu konsisten, gambar menu baru.
+
+- [x] `media/issue.net` (SSH) dan `media/issue.net-dropbear` (Dropbear) baru; `media/dropbear.conf` dan `setup.sh` memakai banner Dropbear terpisah
+- [x] `menu/m-banner` (edit/preview/pasang ulang/restart) dan menu utama opsi 17 diarahkan ke sana
+- [x] Kontak & footer rapi: `UI_BRAND_FOOTER` di `menu/ui` dipakai semua menu; banner setup, file akun, dan menu lama diseragamkan
+- [x] `gambar/menu.jpg` diperbarui sesuai tampilan menu terbaru
+- [x] Verifikasi sintaks (`py_compile`, `bash -n`), tes lisensi tetap lulus, push ke GitHub
+
+Acceptance: login SSH & Dropbear menampilkan banner baru; footer semua menu seragam; `gambar/menu.jpg` menampilkan menu terbaru.

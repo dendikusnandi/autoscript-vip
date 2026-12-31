@@ -240,7 +240,7 @@ ui_item 5 "Unlock Account NoobzVPN"
 ui_item 6 "Show All User NoobzVPN"
 ui_item 7 "Remove All User NoobzVPN"
 ui_item 0 "Kembali ke Menu Utama"
-ui_footer "Dendi Kusnandi · 083193730628"
+ui_footer "$UI_BRAND_FOOTER"
 
 ui_prompt "Pilih menu [0-7]" opt
 case "$opt" in

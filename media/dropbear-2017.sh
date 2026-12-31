@@ -1,8 +1,24 @@
 #!/bin/bash
 set -euo pipefail
 
-DROPBEAR_VER="2017.75"
+DROPBEAR_VER="${DROPBEAR_VER:-2017.75}"
 DROPBEAR_URL="https://matt.ucc.asn.au/dropbear/releases/dropbear-${DROPBEAR_VER}.tar.bz2"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ -f "$HERE/dropbear-install.sh" ]; then
+  bash "$HERE/dropbear-install.sh" "$DROPBEAR_VER"
+  exit $?
+fi
+REPO="${REPO:-https://raw.githubusercontent.com/dendikusnandi/autoscript-vip/main/}"
+TMP_INST="$(mktemp /tmp/dropbear-install.XXXXXX.sh)"
+if curl -fsSL --retry 3 --connect-timeout 20 "$REPO/media/dropbear-install.sh" -o "$TMP_INST"; then
+  set +e
+  bash "$TMP_INST" "$DROPBEAR_VER"
+  status=$?
+  set -e
+  rm -f "$TMP_INST"
+  exit $status
+fi
+rm -f "$TMP_INST"
 
 if [ "$(id -u)" -ne 0 ]; then
   echo "Jalankan sebagai root."

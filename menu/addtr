@@ -96,10 +96,11 @@ trojanlink1="trojan://${uuid}@${domain}:443?security=tls&sni=${domain}&type=grpc
 trojanlink="trojan://${uuid}@${domain}:443?security=tls&sni=${domain}&type=ws&host=${domain}&path=%2Ftrojan-ws#${user}-WS"
 
 cat >/var/www/html/trojan-$user.txt <<-END
-====================
-BY DENDI KUSNANDI
-083193730628
-====================
+==============================
+AUTOSCRIPT-VIP · DENDI KUSNANDI
+WhatsApp : 083193730628
+GitHub   : github.com/dendikusnandi/autoscript-vip
+==============================
 
 # Format Trojan GO/WS
 
@@ -218,7 +219,7 @@ echo -e "Berakhir Pada    : $expe"
 echo -e "\033[0;34m◇━━━━━━━━━━━━━━━━━◇\033[0m" 
 echo ""
 echo -e "\033[0;33m┌────────────────────────────────────────┐\033[0m"
-echo -e "      Autoscript by Dendi Kusnandi 083193730628       "
+echo -e "      \033[1;36mAUTOSCRIPT-VIP${NC} · Dendi Kusnandi · WA 083193730628"
 echo -e "\033[0;33m└────────────────────────────────────────┘\033[0m"
 echo ""
 read -n 1 -s -r -p "Press any key to back on menu"

@@ -17,6 +17,6 @@ else
     ui_row "Belum ada pelanggaran multi login / kuota."
     ui_row "Pastikan service limit-ip aktif: systemctl status limit-ip"
 fi
-ui_footer "Dendi Kusnandi · 083193730628"
+ui_footer "$UI_BRAND_FOOTER"
 ui_pause "Tekan tombol apa saja untuk kembali..."
 exec m-sshws

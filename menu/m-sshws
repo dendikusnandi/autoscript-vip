@@ -19,7 +19,7 @@ ui_item 9 "Auto Kill User SSH"
 ui_item 10 "Cek Semua Member SSH"
 ui_item 11 "Tendang User Multi Login"
 ui_item 0 "Kembali ke Menu Utama"
-ui_footer "Dendi Kusnandi · 083193730628"
+ui_footer "$UI_BRAND_FOOTER"
 
 ui_prompt "Pilih menu [0-11]" opt
 case "$opt" in

@@ -14,7 +14,7 @@ ui_item 2 "Restore Data" "$UI_WARN"
 ui_item 3 "Auto Backup Data" "$UI_ACCENT2"
 ui_item 4 "Cleaner Log" "$UI_MUTED"
 ui_item 0 "Kembali ke Menu Utama"
-ui_footer "Dendi Kusnandi · 083193730628"
+ui_footer "$UI_BRAND_FOOTER"
 
 ui_prompt "Pilih menu [0-4]" opt
 case "$opt" in

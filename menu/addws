@@ -158,10 +158,11 @@ service cron restart > /dev/null 2>&1
 
 cat >/var/www/html/vmess-$user.txt <<-END
 
-====================
-BY DENDI KUSNANDI
-083193730628
-====================
+==============================
+AUTOSCRIPT-VIP · DENDI KUSNANDI
+WhatsApp : 083193730628
+GitHub   : github.com/dendikusnandi/autoscript-vip
+==============================
 
 # Format Vmess WS TLS
 
@@ -335,7 +336,7 @@ echo -e "Dibuat Pada      : $tnggl"
 echo -e "Berakhir Pada    : $expe"
 echo -e "\033[0;34m◇━━━━━━━━━━━━━━━━━◇\033[0m"
 echo -e " "
-echo -e "\033[0;32m Dendi Kusnandi 083193730628 ${NC}"
+echo -e "\033[1;36m AUTOSCRIPT-VIP${NC} \033[0;32m· Dendi Kusnandi · WA 083193730628${NC}"
 echo ""
 read -n 1 -s -r -p "Press any key to back on menu"
 menu

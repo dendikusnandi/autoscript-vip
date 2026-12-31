@@ -35,6 +35,19 @@ TMPDIR=$(mktemp -d)
 cleanup() { rm -rf "$TMPDIR"; }
 trap cleanup EXIT
 mkdir -p /etc/slowdns
+
+# IP publik VPS untuk jawaban A/AAAA apex oleh router (fallback: rute lokal).
+PUB_IP4=$(curl -4 -fsS --max-time 4 https://ipv4.icanhazip.com 2>/dev/null | tr -d '\r\n ' || true)
+if [[ ! "$PUB_IP4" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+    PUB_IP4=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<=NF;i++) if ($i=="src") {print $(i+1); exit}}' || true)
+fi
+if [[ "$PUB_IP4" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+    echo "$PUB_IP4" >/etc/slowdns/public-ip
+fi
+PUB_IP6=$(curl -6 -fsS --max-time 4 https://ipv6.icanhazip.com 2>/dev/null | tr -d '\r\n ' || true)
+if [[ "$PUB_IP6" == *:* && "$PUB_IP6" =~ ^[0-9a-fA-F:]+$ ]]; then
+    echo "$PUB_IP6" >/etc/slowdns/public-ipv6
+fi
 cd "$TMPDIR"
 
 fetch_asset dnstt-server dnstt-server
@@ -122,6 +135,7 @@ echo "SlowDNS NS 2 : $NS_MYID"
 echo "Public Key   : $PUBKEY"
 echo "Target SSH   : 127.0.0.1:2210 (demux: SSH 22 / SSH SSL 443)"
 echo "Port DNS     : UDP 53 langsung (router -> dnstt-server)"
+echo "Apex DNS     : router menjawab NS, SOA, A (${PUB_IP4:-IP publik VPS}), AAAA, TXT/CAA/MX/SRV/ANY"
 echo "MTU          : otomatis (512 untuk klien EDNS kecil/resolver operator, 1232 untuk klien EDNS besar)"
 echo ""
 echo "DNS record di panel DNS (Cloudflare, DNS Only / proxy off):"

@@ -138,7 +138,7 @@ echo -e "\033[0;34m◇━━━━━━━━━━━━━━━━━◇\033
 echo -e "Berakhir Pada    : $exp"
 #echo -e "\033[0;34m◇━━━━━━━━━━━━━━━━━◇\033[0m"
 echo -e " "
-echo -e "\033[0;32m Dendi Kusnandi 083193730628 ${NC}"
+echo -e "\033[1;36m AUTOSCRIPT-VIP${NC} \033[0;32m· Dendi Kusnandi · WA 083193730628${NC}"
 echo ""
 read -n 1 -s -r -p "Press any key to back on menu" || exit 0
 menu
@@ -202,7 +202,7 @@ ui_item 6 "Cek Semua User VMess"
 ui_item 7 "Change Limit Bandwidth VMess"
 ui_item 8 "Change Limit IP VMess"
 ui_item 0 "Kembali ke Menu Utama"
-ui_footer "Dendi Kusnandi · 083193730628"
+ui_footer "$UI_BRAND_FOOTER"
 
 ui_prompt "Pilih menu [0-8]" opt
 case "$opt" in

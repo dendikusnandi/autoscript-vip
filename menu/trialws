@@ -139,10 +139,11 @@ service cron restart > /dev/null 2>&1
 
 cat >/var/www/html/vmess-$user.txt <<-END
 
-====================
-BY DENDI KUSNANDI
-083193730628
-====================
+==============================
+AUTOSCRIPT-VIP · DENDI KUSNANDI
+WhatsApp : 083193730628
+GitHub   : github.com/dendikusnandi/autoscript-vip
+==============================
 
 # Format Vmess WS TLS
 

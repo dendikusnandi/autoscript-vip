@@ -13,7 +13,7 @@ ui_item 3 "Delete Trojan Account"
 ui_item 4 "Renew Trojan Account"
 ui_item 5 "Cek User Login Trojan"
 ui_item 0 "Kembali ke Menu Utama"
-ui_footer "Dendi Kusnandi · 083193730628"
+ui_footer "$UI_BRAND_FOOTER"
 
 ui_prompt "Pilih menu [0-5]" opt
 case "$opt" in

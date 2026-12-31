@@ -90,7 +90,7 @@ asu
 
 echo ""
 echo -e ""
-echo -e " Script by Dendi Kusnandi 083193730628       "
+echo -e " \033[1;36mAUTOSCRIPT-VIP\033[0m · Script by Dendi Kusnandi · WA 083193730628"
 echo ""
 read -n 1 -s -r -p "Press any key to back on menu"
 

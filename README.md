@@ -131,10 +131,12 @@ apt update -y && apt install -y wget curl ca-certificates && wget -qO setup.sh h
 - NS SlowDNS dibaca dari `/etc/xray/dns` (ditulis otomatis oleh `setup.sh`). Bila file itu tidak ada, `slowdns/nameserver` memakai default `ns-<domain>`.
 - Mode opsi `[2]` (kode lisensi): setelah kode diaktivasi saat setup, record `A <subdomain>` dan `NS ns-<subdomain>` langsung dibuat otomatis di Cloudflare lewat server lisensi [https://user.own.web.id](https://user.own.web.id). Tidak perlu membuat atau mengedit record secara manual.
 - Cek log: `journalctl -u slowdns-router -u server -u server-hi -n 50 --no-pager`
-- `slowdns/router.py` bind langsung ke UDP 53 (tanpa NAT REDIRECT, hemat conntrack), memisahkan domain tunnel (tech → 5300/5310, my.id → 5301/5311), menjawab NS/SOA apex (termasuk apex `dns.free-XXXXX`), lalu memilih instance dnstt-server sesuai ukuran EDNS klien:
+- `slowdns/router.py` bind langsung ke UDP 53 (tanpa NAT REDIRECT, hemat conntrack), memisahkan domain tunnel (tech → 5300/5310, my.id → 5301/5311), lalu memilih instance dnstt-server sesuai ukuran EDNS klien:
   - EDNS < 1232 (mis. HTTP Custom di jaringan operator) → instance **MTU 512** agar respons tidak melebihi batas resolver 512 byte.
   - EDNS ≥ 1232 → instance **MTU 1232** agar lebih cepat.
-- Menu `[14] SLOWDNS` menampilkan NS utama (`ns-<subdomain>`), domain SlowDNS aktif, dan tes koneksi.
+- Query di **apex domain tunnel** dijawab otoritatif (AA=1, NOERROR) untuk **semua tipe**: `NS`, `SOA`, `A` (IP publik VPS dari `/etc/slowdns/public-ip` / env `SLOWDNS_PUBLIC_IP`, fallback rute lokal), `AAAA` (bila ada IPv6 di `/etc/slowdns/public-ipv6`), `ANY` (NS + SOA + A + AAAA). Tipe lain seperti `TXT`, `CAA`, `MX`, `SRV`, `CNAME`, `HTTPS`/`SVCB` dijawab **NODATA + SOA otoritatif**; `AXFR`/`IXFR` dijawab **REFUSED**.
+- Menu `[14] SLOWDNS` menampilkan NS utama (`ns-<subdomain>`), domain SlowDNS aktif, status layanan, dan memiliki 6 aksi: restart layanan, tes koneksi tunnel, log, tampilkan kunci publik, **perbarui kunci**, dan **cek jawaban DNS apex (semua tipe)**.
+- **Ganti kunci SlowDNS:** menu `[14]` opsi `5` membuat pasangan `server.key`/`server.pub` baru di folder sementara (kunci lama tidak berubah bila gagal), memasangnya ke `/etc/slowdns`, me-restart semua unit (`server`, `server-hi`, `slowdns-myid`, `slowdns-myid-hi`, `slowdns-ssh-demux`, `slowdns-router`), lalu memeriksa status aktif. Semua klien wajib memakai kunci publik baru.
 - `slowdns/nameserver` menulis `/etc/sysctl.d/99-slowdns.conf` (conntrack 131072, timeout UDP pendek) dan aturan raw NOTRACK untuk trafik loopback router ↔ dnstt-server (rentang 5300-5599).
 - Instance: `server` + `server-hi` (domain tech), `slowdns-myid` + `slowdns-myid-hi` (domain my.id).
 - `slowdns/ssh-demux.py` (port 2210) memisahkan koneksi tunnel: byte `0x16` (TLS) ke HAProxy 443 (Dropbear 109), lainnya ke OpenSSH 22.
@@ -181,10 +183,15 @@ bash /opt/deristaku/deploy/panel-config.sh restart
 
 ---
 
-## 🔑 CATATAN DROPBEAR
+## 🔑 CATATAN DROPBEAR & BANNER
 
-- Dropbear yang terpasang adalah **2017.75** (bukan 2022.83). Cek dengan `dropbear -V`.
-- Menu `m-system` opsi `7` (FIX DROPBEAR) atau `setup.sh` akan compile dan install Dropbear 2017.75.
+- `setup.sh` tetap memasang **Dropbear 2017.75** sebagai default (`media/dropbear-2017.sh` → `media/dropbear-install.sh`). Cek versi dengan `dropbear -V`.
+- Ganti versi lewat menu utama `[20] EKSTRAK MENU` → `[7] Dropbear (Pilih Versi)` atau ketik `m-dropbear`. Versi tersedia: 2017.75, 2018.76, 2019.78, 2020.81, 2022.83, 2024.86, 2025.89, 2026.95, plus opsi ketik versi lain. Installer build dari source (mirror resmi `matt.ucc.asn.au`, fallback arsip GitHub), menahan paket `dropbear` apt agar tidak tertimpa update, me-restart layanan, lalu menghapus sisa file build/arsip/log lama (`/tmp`, `/var/tmp`, `/root`, `/usr/local/src`, `/opt`). Menu juga punya opsi `c` untuk bersihkan file lama saja.
+- Banner login terpisah dan rapi:
+  - SSH → `/etc/issue.net` (sumber `media/issue.net`)
+  - Dropbear → `/etc/issue.net.dropbear` (sumber `media/issue.net-dropbear`, dipakai lewat `DROPBEAR_BANNER` dan argumen `-b` di `/etc/default/dropbear`)
+- Ubah/pasang ulang banner lewat menu utama `[17] CHANGE BANNER` (`m-banner`): edit banner SSH, edit banner Dropbear, preview, pasang ulang banner bawaan, atau restart SSH & Dropbear.
+- Semua footer menu memakai kontak brand yang sama dari `menu/ui` (`UI_BRAND_FOOTER`): `AUTOSCRIPT-VIP · Dendi Kusnandi · WA 083193730628`.
 
 ---
 
@@ -193,6 +200,7 @@ bash /opt/deristaku/deploy/panel-config.sh restart
 Jika ada pertanyaan atau butuh bantuan, hubungi saya di:
 
 - 🟢 **WhatsApp:** [083193730628](https://wa.me/6283193730628)
+- 🐙 **GitHub:** [dendikusnandi/autoscript-vip](https://github.com/dendikusnandi/autoscript-vip)
 
 ---
 

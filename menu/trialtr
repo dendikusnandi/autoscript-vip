@@ -76,10 +76,11 @@ trojanlink1="trojan://${uuid}@${domain}:443?security=tls&sni=${domain}&type=grpc
 trojanlink="trojan://${uuid}@${domain}:443?security=tls&sni=${domain}&type=ws&host=${domain}&path=%2Ftrojan-ws#${user}-WS"
 
 cat >/var/www/html/trojan-$user.txt <<-END
-====================
-BY DENDI KUSNANDI
-083193730628
-====================
+==============================
+AUTOSCRIPT-VIP · DENDI KUSNANDI
+WhatsApp : 083193730628
+GitHub   : github.com/dendikusnandi/autoscript-vip
+==============================
 
 # Format Trojan GO/WS
 

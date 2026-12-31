@@ -80,10 +80,11 @@ vlesslink2="vless://${uuid}@${domain}:80?encryption=none&security=none&type=ws&h
 vlesslink3="vless://${uuid}@${domain}:443?encryption=none&security=tls&sni=${domain}&type=grpc&serviceName=vless-grpc&mode=gun#${user}-gRPC"
 cat >/var/www/html/vless-$user.txt <<-END
 
-====================
-BY DENDI KUSNANDI
-083193730628
-====================
+==============================
+AUTOSCRIPT-VIP · DENDI KUSNANDI
+WhatsApp : 083193730628
+GitHub   : github.com/dendikusnandi/autoscript-vip
+==============================
 
 # Format Vless WS TLS
 

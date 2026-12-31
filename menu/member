@@ -26,6 +26,6 @@ while IFS=: read -r akun _ uid _ _ _ shell; do
 done < /etc/passwd
 ui_sep
 ui_row "$(printf ' Total akun: %s' "$jumlah")"
-ui_footer "Dendi Kusnandi · 083193730628"
+ui_footer "$UI_BRAND_FOOTER"
 ui_pause "Tekan tombol apa saja untuk kembali..."
 exec menu

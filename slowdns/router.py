@@ -7,13 +7,16 @@ Fitur utama:
   mengiklankan EDNS 512 (mis. HTTP Custom di jaringan operator) diarahkan ke
   instance MTU 512 agar respons tidak terpotong; klien dengan EDNS >= 1232
   diarahkan ke instance MTU 1232 agar lebih cepat.
-- Menjawab query NS/SOA apex domain tunnel secara otoritatif (AA=1) agar
-  resolver ISP mau meneruskan query TXT tunnel.
+- Menjawab semua tipe query di apex domain tunnel secara otoritatif (AA=1):
+  NS, SOA, A (IP publik VPS), AAAA (bila ada IPv6), ANY, dan NODATA untuk
+  tipe lain (TXT, CAA, MX, SRV, CNAME, HTTPS/SVCB, dll) agar resolver ISP
+  mau meneruskan query TXT tunnel. AXFR/IXFR dijawab REFUSED.
 - Domain random dari generator (dns.free-XXXXX.<zone>) dilayani otomatis:
   dnstt-server khusus domain tersebut dijalankan saat pertama dipakai, lalu
   dihentikan lagi setelah tidak aktif.
 """
 import asyncio
+import ipaddress
 import os
 import re
 import signal
@@ -36,14 +39,79 @@ TIER_LOW = 512
 TIER_HIGH = 1232
 EDNS_MAX = 4096
 TIMEOUT = 2.0
-QTYPES = {1: "A", 2: "NS", 5: "CNAME", 6: "SOA", 10: "NULL", 12: "PTR", 15: "MX", 16: "TXT", 28: "AAAA", 33: "SRV", 255: "ANY"}
+APEX_TTL = 300
+SOA_SERIAL = 2026122801
+REFUSED_QTYPES = {251, 252}  # IXFR, AXFR
+QTYPES = {
+    1: "A", 2: "NS", 5: "CNAME", 6: "SOA", 10: "NULL", 12: "PTR", 15: "MX", 16: "TXT",
+    28: "AAAA", 33: "SRV", 41: "OPT", 64: "SVCB", 65: "HTTPS", 255: "ANY", 257: "CAA",
+    251: "IXFR", 252: "AXFR",
+}
+PUBLIC_IP_FILE = os.environ.get("SLOWDNS_PUBLIC_IP_FILE", "/etc/slowdns/public-ip")
+PUBLIC_IP6_FILE = os.environ.get("SLOWDNS_PUBLIC_IPV6_FILE", "/etc/slowdns/public-ipv6")
 
 # (suffix domain, (port rendah, port tinggi))
 BUILTIN_UPSTREAMS = (
-    (("dns", "id", "dendikusnandi", "my", "id"), (5301, 5311)),
-    (("dns", "id", "dendikusnandi", "tech"), (5300, 5310)),
+    (("ns", "id", "dendikusnandi", "my", "id"), (5301, 5311)),
+    (("ns", "id", "dendikusnandi", "tech"), (5300, 5310)),
 )
 DEFAULT = (5300, 5310)
+
+
+def _valid_ip(value: str, version: int):
+    try:
+        addr = ipaddress.ip_address(value.strip())
+    except ValueError:
+        return None
+    if version == 4 and isinstance(addr, ipaddress.IPv4Address):
+        return str(addr)
+    if version == 6 and isinstance(addr, ipaddress.IPv6Address):
+        return str(addr)
+    return None
+
+
+def _ip_from_source(env_name: str, path: str, version: int):
+    from_env = _valid_ip(os.environ.get(env_name, ""), version)
+    if from_env:
+        return from_env
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for raw in fh:
+                ip = _valid_ip(raw, version)
+                if ip:
+                    return ip
+    except OSError:
+        pass
+    return None
+
+
+def _ip_from_route(version: int):
+    family = socket.AF_INET if version == 4 else socket.AF_INET6
+    target = ("1.1.1.1", 53) if version == 4 else ("2606:4700:4700::1111", 53)
+    probe = socket.socket(family, socket.SOCK_DGRAM)
+    try:
+        probe.connect(target)
+        ip = _valid_ip(probe.getsockname()[0], version)
+    except OSError:
+        return None
+    finally:
+        probe.close()
+    if not ip or not ipaddress.ip_address(ip).is_global:
+        return None
+    return ip
+
+
+def detect_public_ip(version: int = 4):
+    """IP publik VPS untuk jawaban A/AAAA apex: env -> file -> rute lokal."""
+    if version == 4:
+        ip = _ip_from_source("SLOWDNS_PUBLIC_IP", PUBLIC_IP_FILE, 4)
+    else:
+        ip = _ip_from_source("SLOWDNS_PUBLIC_IPV6", PUBLIC_IP6_FILE, 6)
+    return ip or _ip_from_route(version)
+
+
+PUBLIC_IP = detect_public_ip(4)
+PUBLIC_IPV6 = detect_public_ip(6)
 
 
 def detect_random_zone() -> str:
@@ -175,25 +243,74 @@ def extract_opt(data: bytes, qend: int) -> bytes:
     return data[opt[0]:opt[1]]
 
 
-def synthesize_apex(data: bytes, labels, qtype: int, qend: int):
-    """Jawab NS/SOA untuk apex domain tunnel dengan AA=1, NOERROR."""
-    if labels is None or qtype not in (2, 6):
+def apex_soa_rdata(ns_labels) -> bytes:
+    return (
+        enc_name(ns_labels)
+        + enc_name(("hostmaster",) + ns_labels)
+        + struct.pack(">IIIII", SOA_SERIAL, 3600, 600, 86400, APEX_TTL)
+    )
+
+
+def apex_records(labels, qtype: int):
+    """Daftar (rtype, rdata) untuk apex; None berarti query ditolak (REFUSED)."""
+    if qtype in REFUSED_QTYPES:
         return None
-    if not is_tunnel_apex(labels):
-        return None
-    ns_labels = labels[1:]
-    ns_data = enc_name(ns_labels)
+    ns_labels = labels[1:] if len(labels) > 1 else labels
+    records = []
     if qtype == 2:
-        rdata = ns_data
-    else:
-        rdata = ns_data + enc_name(("hostmaster",) + ns_labels) + struct.pack(">IIIII", 2026122801, 3600, 600, 86400, 300)
+        records.append((2, enc_name(ns_labels)))
+    elif qtype == 6:
+        records.append((6, apex_soa_rdata(ns_labels)))
+    elif qtype == 1:
+        if PUBLIC_IP:
+            records.append((1, socket.inet_pton(socket.AF_INET, PUBLIC_IP)))
+    elif qtype == 28:
+        if PUBLIC_IPV6:
+            records.append((28, socket.inet_pton(socket.AF_INET6, PUBLIC_IPV6)))
+    elif qtype == 255:
+        records.append((2, enc_name(ns_labels)))
+        records.append((6, apex_soa_rdata(ns_labels)))
+        if PUBLIC_IP:
+            records.append((1, socket.inet_pton(socket.AF_INET, PUBLIC_IP)))
+        if PUBLIC_IPV6:
+            records.append((28, socket.inet_pton(socket.AF_INET6, PUBLIC_IPV6)))
+    return records
+
+
+def build_dns_reply(data: bytes, labels, qend: int, answers, rcode: int = 0, authority=None) -> bytes:
     rd = (data[2] & 0x01) << 8
-    flags = 0x8400 | rd
+    flags = 0x8400 | rd | (rcode & 0x0F)
     opt = extract_opt(data, qend)
-    header = data[:2] + struct.pack(">HHHHH", flags, 1, 1, 0, 1 if opt else 0)
-    question = data[12:qend]
-    answer = b"\xc0\x0c" + struct.pack(">HHIH", qtype, 1, 300, len(rdata)) + rdata
-    return header + question + answer + opt
+    answer_bytes = b""
+    for rtype, rdata in answers:
+        answer_bytes += b"\xc0\x0c" + struct.pack(">HHIH", rtype, 1, APEX_TTL, len(rdata)) + rdata
+    auth_bytes = b""
+    if authority is not None:
+        auth_type, auth_rdata = authority
+        auth_bytes += enc_name(labels) + struct.pack(">HHIH", auth_type, 1, APEX_TTL, len(auth_rdata)) + auth_rdata
+    header = data[:2] + struct.pack(
+        ">HHHHH",
+        flags,
+        1,
+        len(answers),
+        1 if authority is not None else 0,
+        1 if opt else 0,
+    )
+    return header + data[12:qend] + answer_bytes + auth_bytes + opt
+
+
+def synthesize_apex(data: bytes, labels, qtype: int, qend: int):
+    """Jawab semua tipe query apex domain tunnel secara otoritatif (AA=1)."""
+    if labels is None or not is_tunnel_apex(labels):
+        return None
+    records = apex_records(labels, qtype)
+    if records is None:
+        return build_dns_reply(data, labels, qend, [], rcode=5)
+    authority = None
+    if not records and qtype not in (6, 255):
+        ns_labels = labels[1:] if len(labels) > 1 else labels
+        authority = (6, apex_soa_rdata(ns_labels))
+    return build_dns_reply(data, labels, qend, records, authority=authority)
 
 
 def select_tier(client_size: int, client_has_opt: bool):
@@ -441,6 +558,10 @@ async def main():
     loop = asyncio.get_running_loop()
     sock = bind_socket()
     transport, _protocol = await loop.create_datagram_endpoint(Router, sock=sock)
+    print(
+        f"router start listen={LISTEN[0]}:{LISTEN[1]} apex_a={PUBLIC_IP or '-'} apex_aaaa={PUBLIC_IPV6 or '-'}",
+        flush=True,
+    )
     sweeper = asyncio.create_task(DYNAMIC.sweep())
     stop = asyncio.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):

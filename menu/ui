@@ -6,6 +6,11 @@
 
 UI_NOW=0
 UI_THEME_NAME="Warna Cerah"
+UI_BRAND_NAME="AUTOSCRIPT-VIP"
+UI_BRAND_OWNER="Dendi Kusnandi"
+UI_BRAND_WA="083193730628"
+UI_BRAND_URL="github.com/dendikusnandi/autoscript-vip"
+UI_BRAND_FOOTER="AUTOSCRIPT-VIP · Dendi Kusnandi · WA 083193730628"
 
 _ui_sgr() { printf '\033[38;5;%sm' "$1"; }
 _ui_bg()  { printf '\033[48;5;%sm' "$1"; }
@@ -188,12 +193,13 @@ ui_sep() {
     printf ' %s├%s┤%s%s\n' "$UI_BORDER" "$(ui_line)" "$UI_RST" "$UI_EOL"
 }
 
-# ui_footer ["catatan"]
+# ui_footer [catatan] -> default menampilkan kontak brand
 ui_footer() {
-    local w=$((UI_WIDTH - 2)) line p
+    local w=$((UI_WIDTH - 2)) line p catatan
+    catatan="${1:-$UI_BRAND_FOOTER}"
     line="$(ui_line)"
-    if [ -n "${1:-}" ]; then
-        _ui_cut "$1" "$w"; _ui_pad "$_UI_OUT" "$w"; p=$_UI_PAD
+    if [ -n "$catatan" ]; then
+        _ui_cut "$catatan" "$w"; _ui_pad "$_UI_OUT" "$w"; p=$_UI_PAD
         printf ' %s├%s┤%s%s\n' "$UI_BORDER" "$line" "$UI_RST" "$UI_EOL"
         printf ' %s│%s %s%s%s %s│%s%s\n' "$UI_BORDER" "$UI_ACCENT" "$UI_DIM" "$p" "$UI_RST" "$UI_BORDER" "$UI_RST" "$UI_EOL"
     fi

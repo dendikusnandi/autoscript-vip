@@ -22,23 +22,6 @@ pastikan_include_panel() {
     rm -f /tmp/nginx.conf.tmp
 }
 
-function cok(){
-    clear
-    ui_header "FIX DROPBEAR" "Pasang ulang Dropbear 2017"
-    wget -q --max-time 30 -O /etc/issue.net "${BASE}media/issue.net" || true
-    wget -q --max-time 30 -O /etc/default/dropbear "${BASE}media/dropbear.conf" || ui_err "Gagal mengunduh konfigurasi dropbear"
-    chmod +x /etc/default/dropbear 2>/dev/null || true
-    if wget -q --max-time 60 -O /tmp/dropbear-2017.sh "${BASE}media/dropbear-2017.sh"; then
-        bash /tmp/dropbear-2017.sh
-        ui_ok "Dropbear 2017 selesai dipasang"
-    else
-        ui_err "Gagal mengunduh installer Dropbear 2017."
-    fi
-    rm -f /tmp/dropbear-2017.sh
-    ui_pause
-    exec m-system
-}
-
 function asu(){
     clear
     ui_header "FIX HAPROXY & NGINX" "Set ulang konfigurasi haproxy, nginx, dan domain"
@@ -129,12 +112,12 @@ ui_item 3 "Auto Set Reboot"
 ui_item 4 "Monitor Bandwidth"
 ui_item 5 "Limit Speed"
 ui_item 6 "Create SlowDNS"
-ui_item 7 "Fix Dropbear 2017"
+ui_item 7 "Dropbear (Pilih Versi)"
 ui_item 8 "Fix Haproxy & Nginx"
 ui_item 9 "Fix All Service"
 ui_item 10 "Hapus Semua User Xray"
 ui_item 0 "Kembali ke Menu Utama"
-ui_footer "Dendi Kusnandi · 083193730628"
+ui_footer "$UI_BRAND_FOOTER"
 
 ui_prompt "Pilih menu [0-10]" opt
 case "$opt" in
@@ -144,7 +127,7 @@ case "$opt" in
 4) clear; bw ;;
 5) clear; limitspeed ;;
 6) clear; sdo ;;
-7) cok ;;
+7) clear; exec m-dropbear ;;
 8) asu ;;
 9) ngik ;;
 10) hapus ;;
