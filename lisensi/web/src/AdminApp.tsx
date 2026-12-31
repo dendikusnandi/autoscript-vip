@@ -713,6 +713,15 @@ export function AdminApp({
     return `/api/admin/licenses/export${query ? `?${query}` : ""}`;
   }
 
+  const modalOpen = Boolean(modal || detail || deleteTarget || extendTarget);
+
+  useEffect(() => {
+    document.body.classList.toggle("has-modal", modalOpen);
+    return () => {
+      document.body.classList.remove("has-modal");
+    };
+  }, [modalOpen]);
+
   if (auth === "checking") {
     return (
       <div className="shell admin-shell">

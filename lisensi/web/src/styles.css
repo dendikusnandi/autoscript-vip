@@ -281,6 +281,12 @@ textarea {
   font-size: var(--step-1);
 }
 
+.steps-mini strong,
+.faq__a strong,
+.faq__a .mono {
+  white-space: nowrap;
+}
+
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -868,6 +874,11 @@ textarea.control {
 }
 
 /* ---------- Modal ---------- */
+body.has-modal .dev-dual > section[aria-label="Web user"],
+body.has-modal .admin-shell > :not(.modal-backdrop):not(.toast) {
+  visibility: hidden;
+}
+
 .modal-backdrop {
   position: fixed;
   inset: 0;
