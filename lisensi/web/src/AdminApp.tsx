@@ -1,18 +1,23 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type {
+  AccountInfo,
   AdminSettings,
   AdminStats,
   DomainInfo,
   EventInfo,
   LicenseDetail,
   LicenseInfo,
+  PaymentMethodInfo,
   PublicSettings,
 } from "../../src/shared/types";
 import {
   EXPIRY_UNITS,
   EXPIRY_UNIT_LABELS,
+  PAYMENT_TYPE_LABELS,
+  PAYMENT_METHOD_TYPES,
   sanitizeClientName,
   type ExpiryUnit,
+  type PaymentMethodType,
 } from "../../src/shared/validation";
 import { ApiRequestError, api, formatDate } from "./api";
 import {
@@ -31,7 +36,43 @@ import {
 } from "./icons";
 import { Brand, CopyButton, Footer, statusBadge, useToast } from "./ui";
 
-type Tab = "overview" | "licenses" | "domains" | "settings" | "events";
+type Tab =
+  | "overview"
+  | "licenses"
+  | "accounts"
+  | "payments"
+  | "domains"
+  | "settings"
+  | "events";
+
+interface AccountForm {
+  username: string;
+  password: string;
+  notes: string;
+  status: "active" | "suspended";
+}
+
+interface PaymentForm {
+  type: PaymentMethodType;
+  name: string;
+  accountNumber: string;
+  accountName: string;
+  instructions: string;
+  imageUrl: string;
+  active: boolean;
+  sortOrder: string;
+}
+
+const EMPTY_PAYMENT_FORM: PaymentForm = {
+  type: "bank",
+  name: "",
+  accountNumber: "",
+  accountName: "",
+  instructions: "",
+  imageUrl: "",
+  active: true,
+  sortOrder: "0",
+};
 
 interface LicenseForm {
   ip: string;
@@ -187,6 +228,32 @@ export function AdminApp({
   const [newDomain, setNewDomain] = useState("");
   const [domainError, setDomainError] = useState("");
   const [siteForm, setSiteForm] = useState<PublicSettings>(initialSettings);
+
+  const [accounts, setAccounts] = useState<AccountInfo[] | null>(null);
+  const [accountQ, setAccountQ] = useState("");
+  const [accountModal, setAccountModal] = useState<
+    { mode: "create" } | { mode: "edit"; account: AccountInfo } | null
+  >(null);
+  const [accountForm, setAccountForm] = useState<AccountForm>({
+    username: "",
+    password: "",
+    notes: "",
+    status: "active",
+  });
+  const [accountSaving, setAccountSaving] = useState(false);
+  const [accountError, setAccountError] = useState("");
+  const [accountDelete, setAccountDelete] = useState<AccountInfo | null>(null);
+
+  const [paymentMethods, setPaymentMethods] = useState<
+    PaymentMethodInfo[] | null
+  >(null);
+  const [payModal, setPayModal] = useState<
+    { mode: "create" } | { mode: "edit"; method: PaymentMethodInfo } | null
+  >(null);
+  const [payForm, setPayForm] = useState<PaymentForm>(EMPTY_PAYMENT_FORM);
+  const [paySaving, setPaySaving] = useState(false);
+  const [payError, setPayError] = useState("");
+  const [payDelete, setPayDelete] = useState<PaymentMethodInfo | null>(null);
   const [passForm, setPassForm] = useState({
     current: "",
     next: "",
@@ -204,7 +271,7 @@ export function AdminApp({
 
   const loadAll = useCallback(async () => {
     try {
-      const [lic, dom, ev, st, sts] = await Promise.all([
+      const [lic, dom, ev, st, sts, acc, pay] = await Promise.all([
         api<{ ok: true; licenses: LicenseInfo[] }>("/api/admin/licenses"),
         api<{ ok: true; domains: DomainInfo[] }>("/api/admin/domains"),
         api<{ ok: true; events: EventInfo[]; types: string[] }>(
@@ -212,6 +279,10 @@ export function AdminApp({
         ),
         api<{ ok: true; settings: AdminSettings }>("/api/admin/settings"),
         api<{ ok: true; stats: AdminStats }>("/api/admin/stats"),
+        api<{ ok: true; accounts: AccountInfo[] }>("/api/admin/accounts"),
+        api<{ ok: true; paymentMethods: PaymentMethodInfo[] }>(
+          "/api/admin/payment-methods",
+        ),
       ]);
       setLicenses(lic.licenses);
       setDomains(dom.domains);
@@ -219,6 +290,8 @@ export function AdminApp({
       setEventTypes(ev.types ?? []);
       setSettings(st.settings);
       setStats(sts.stats);
+      setAccounts(acc.accounts);
+      setPaymentMethods(pay.paymentMethods);
       setSiteForm({
         siteTitle: st.settings.siteTitle,
         siteDescription: st.settings.siteDescription,
@@ -227,6 +300,10 @@ export function AdminApp({
         contactNote: st.settings.contactNote,
         announcement: st.settings.announcement,
         registrationOpen: st.settings.registrationOpen,
+        freeEnabled: st.settings.freeEnabled,
+        freeExpiryValue: st.settings.freeExpiryValue,
+        freeExpiryUnit: st.settings.freeExpiryUnit,
+        vipPrices: st.settings.vipPrices,
       });
     } catch (err) {
       if (!handleAuthError(err))
@@ -458,12 +535,216 @@ export function AdminApp({
   }
 
   function openExtend(license: LicenseInfo) {
-    setExtendForm({
-      kind: license.lifetime ? "lifetime" : "duration",
-      value: String(license.expiryValue ?? 30),
-      unit: license.expiryUnit ?? "days",
-    });
+    if (license.renewal) {
+      setExtendForm({
+        kind: license.renewal.lifetime ? "lifetime" : "duration",
+        value: String(license.renewal.value ?? 30),
+        unit: license.renewal.unit ?? "days",
+      });
+    } else {
+      setExtendForm({
+        kind: license.lifetime ? "lifetime" : "duration",
+        value: String(license.expiryValue ?? 30),
+        unit: license.expiryUnit ?? "days",
+      });
+    }
     setExtendTarget(license);
+  }
+
+  const loadAccounts = useCallback(
+    async (query = accountQ) => {
+      const qs = query.trim() ? `?q=${encodeURIComponent(query.trim())}` : "";
+      const res = await api<{ ok: true; accounts: AccountInfo[] }>(
+        `/api/admin/accounts${qs}`,
+      );
+      setAccounts(res.accounts);
+    },
+    [accountQ],
+  );
+
+  function openCreateAccount() {
+    setAccountForm({ username: "", password: "", notes: "", status: "active" });
+    setAccountError("");
+    setAccountModal({ mode: "create" });
+  }
+
+  function openEditAccount(account: AccountInfo) {
+    setAccountForm({
+      username: account.username,
+      password: "",
+      notes: account.notes,
+      status: account.status,
+    });
+    setAccountError("");
+    setAccountModal({ mode: "edit", account });
+  }
+
+  async function onSaveAccount(e: React.FormEvent) {
+    e.preventDefault();
+    if (!accountModal) return;
+    setAccountSaving(true);
+    setAccountError("");
+    try {
+      if (accountModal.mode === "create") {
+        await api("/api/admin/accounts", {
+          method: "POST",
+          body: {
+            username: accountForm.username,
+            password: accountForm.password,
+            notes: accountForm.notes,
+          },
+        });
+        show("Akun berhasil dibuat.");
+      } else {
+        await api(`/api/admin/accounts/${accountModal.account.id}`, {
+          method: "PUT",
+          body: {
+            status: accountForm.status,
+            notes: accountForm.notes,
+            ...(accountForm.password ? { password: accountForm.password } : {}),
+          },
+        });
+        show("Akun berhasil diperbarui.");
+      }
+      setAccountModal(null);
+      await loadAccounts();
+    } catch (err) {
+      if (!handleAuthError(err)) {
+        setAccountError(
+          err instanceof Error ? err.message : "Gagal menyimpan akun.",
+        );
+      }
+    } finally {
+      setAccountSaving(false);
+    }
+  }
+
+  async function onDeleteAccount() {
+    if (!accountDelete) return;
+    const target = accountDelete;
+    setAccountDelete(null);
+    try {
+      await api(`/api/admin/accounts/${target.id}`, { method: "DELETE" });
+      show("Akun dihapus.");
+      await loadAccounts();
+    } catch (err) {
+      if (!handleAuthError(err)) {
+        show(
+          err instanceof Error ? err.message : "Gagal menghapus akun.",
+          "error",
+        );
+      }
+    }
+  }
+
+  function openCreatePayment() {
+    setPayForm({
+      ...EMPTY_PAYMENT_FORM,
+      sortOrder: String((paymentMethods?.length ?? 0) + 1),
+    });
+    setPayError("");
+    setPayModal({ mode: "create" });
+  }
+
+  function openEditPayment(method: PaymentMethodInfo) {
+    setPayForm({
+      type: method.type,
+      name: method.name,
+      accountNumber: method.accountNumber,
+      accountName: method.accountName,
+      instructions: method.instructions,
+      imageUrl: method.imageUrl,
+      active: method.active,
+      sortOrder: String(method.sortOrder),
+    });
+    setPayError("");
+    setPayModal({ mode: "edit", method });
+  }
+
+  async function onSavePayment(e: React.FormEvent) {
+    e.preventDefault();
+    if (!payModal) return;
+    setPaySaving(true);
+    setPayError("");
+    const body = {
+      type: payForm.type,
+      name: payForm.name,
+      accountNumber: payForm.accountNumber,
+      accountName: payForm.accountName,
+      instructions: payForm.instructions,
+      imageUrl: payForm.imageUrl,
+      active: payForm.active,
+      sortOrder: Number(payForm.sortOrder) || 0,
+    };
+    try {
+      if (payModal.mode === "create") {
+        await api("/api/admin/payment-methods", { method: "POST", body });
+        show("Metode pembayaran ditambahkan.");
+      } else {
+        await api(`/api/admin/payment-methods/${payModal.method.id}`, {
+          method: "PUT",
+          body,
+        });
+        show("Metode pembayaran diperbarui.");
+      }
+      setPayModal(null);
+      const res = await api<{ ok: true; paymentMethods: PaymentMethodInfo[] }>(
+        "/api/admin/payment-methods",
+      );
+      setPaymentMethods(res.paymentMethods);
+    } catch (err) {
+      if (!handleAuthError(err)) {
+        setPayError(
+          err instanceof Error
+            ? err.message
+            : "Gagal menyimpan metode pembayaran.",
+        );
+      }
+    } finally {
+      setPaySaving(false);
+    }
+  }
+
+  async function onDeletePayment() {
+    if (!payDelete) return;
+    const target = payDelete;
+    setPayDelete(null);
+    try {
+      await api(`/api/admin/payment-methods/${target.id}`, {
+        method: "DELETE",
+      });
+      show("Metode pembayaran dihapus.");
+      const res = await api<{ ok: true; paymentMethods: PaymentMethodInfo[] }>(
+        "/api/admin/payment-methods",
+      );
+      setPaymentMethods(res.paymentMethods);
+    } catch (err) {
+      if (!handleAuthError(err)) {
+        show(
+          err instanceof Error
+            ? err.message
+            : "Gagal menghapus metode pembayaran.",
+          "error",
+        );
+      }
+    }
+  }
+
+  function onPaymentImageFile(file: File | null) {
+    if (!file) return;
+    if (file.size > 1_800_000) {
+      setPayError("Ukuran gambar maksimal 1,8 MB.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setPayError("");
+        setPayForm((prev) => ({ ...prev, imageUrl: reader.result as string }));
+      }
+    };
+    reader.onerror = () => setPayError("Gagal membaca file gambar.");
+    reader.readAsDataURL(file);
   }
 
   async function onExtend(e: React.FormEvent) {
@@ -713,7 +994,16 @@ export function AdminApp({
     return `/api/admin/licenses/export${query ? `?${query}` : ""}`;
   }
 
-  const modalOpen = Boolean(modal || detail || deleteTarget || extendTarget);
+  const modalOpen = Boolean(
+    modal ||
+    detail ||
+    deleteTarget ||
+    extendTarget ||
+    accountModal ||
+    accountDelete ||
+    payModal ||
+    payDelete,
+  );
 
   useEffect(() => {
     document.body.classList.toggle("has-modal", modalOpen);
@@ -850,6 +1140,34 @@ export function AdminApp({
             onClick={() => setTab("licenses")}
           >
             <IconShield width={16} height={16} /> Lisensi
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "accounts"}
+            className="tab"
+            onClick={() => {
+              setTab("accounts");
+              loadAccounts().catch(handleAuthError);
+            }}
+          >
+            <IconShield width={16} height={16} /> Akun
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "payments"}
+            className="tab"
+            onClick={() => {
+              setTab("payments");
+              api<{ ok: true; paymentMethods: PaymentMethodInfo[] }>(
+                "/api/admin/payment-methods",
+              )
+                .then((res) => setPaymentMethods(res.paymentMethods))
+                .catch(handleAuthError);
+            }}
+          >
+            <IconGlobe width={16} height={16} /> Pembayaran
           </button>
           <button
             type="button"
@@ -1197,7 +1515,7 @@ export function AdminApp({
                         <th>Klien &amp; IP</th>
                         <th>Paket</th>
                         <th>Masa aktif</th>
-                        <th>Subdomain &amp; NS SlowDNS</th>
+                        <th>Subdomain &amp; NS</th>
                         <th>Status</th>
                         <th>DNS</th>
                         <th style={{ textAlign: "right" }}>Aksi</th>
@@ -1268,6 +1586,15 @@ export function AdminApp({
                                 onClick={() => void onApprovePayment(l)}
                               >
                                 Verifikasi bayar
+                              </button>
+                            ) : null}
+                            {l.renewal ? (
+                              <button
+                                type="button"
+                                className="btn btn--sm btn--primary"
+                                onClick={() => openExtend(l)}
+                              >
+                                Setujui perpanjangan
                               </button>
                             ) : null}
                             <button
@@ -1382,6 +1709,235 @@ export function AdminApp({
               )}
             </div>
           </>
+        ) : null}
+
+        {tab === "accounts" ? (
+          <div style={{ display: "grid", gap: 24 }}>
+            <div className="card">
+              <div className="card__head">
+                <div>
+                  <h2 className="card__title">Akun user</h2>
+                  <p className="card__sub">
+                    Akun untuk login di web lisensi dan membeli paket VIP. Akun
+                    langsung aktif saat dibuat/didaftar; status bisa
+                    ditangguhkan kapan saja.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn--primary btn--sm"
+                  onClick={openCreateAccount}
+                >
+                  <IconPlus width={16} height={16} /> Tambah akun
+                </button>
+              </div>
+              <form
+                className="lookup__row"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  loadAccounts(accountQ).catch(handleAuthError);
+                }}
+              >
+                <input
+                  className="control"
+                  placeholder="Cari nama klien atau catatan…"
+                  value={accountQ}
+                  onChange={(e) => setAccountQ(e.target.value)}
+                  aria-label="Cari akun"
+                />
+                <button type="submit" className="btn">
+                  Cari
+                </button>
+              </form>
+              {accounts === null ? (
+                <p className="cell-sub">Memuat akun…</p>
+              ) : accounts.length === 0 ? (
+                <div className="empty">
+                  <strong>Belum ada akun</strong>
+                  <span>Akun muncul saat user mendaftar di web lisensi.</span>
+                </div>
+              ) : (
+                <div className="table-wrap">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Nama klien</th>
+                        <th>Status</th>
+                        <th>Lisensi</th>
+                        <th>Catatan</th>
+                        <th>Dibuat</th>
+                        <th style={{ textAlign: "right" }}>Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {accounts.map((a) => (
+                        <tr key={a.id}>
+                          <td data-label="Nama klien" className="mono">
+                            {a.username}
+                          </td>
+                          <td data-label="Status">
+                            {a.status === "active" ? (
+                              <span className="badge badge--ok">aktif</span>
+                            ) : (
+                              <span className="badge badge--danger">
+                                ditangguhkan
+                              </span>
+                            )}
+                          </td>
+                          <td data-label="Lisensi" className="num">
+                            {a.licenseCount ?? 0}
+                            <span className="cell-sub">
+                              {" "}
+                              · {a.activeLicenseCount ?? 0} aktif
+                            </span>
+                          </td>
+                          <td data-label="Catatan">
+                            <span className="cell-sub">{a.notes || "—"}</span>
+                          </td>
+                          <td data-label="Dibuat">
+                            <span className="cell-sub">
+                              {formatDate(a.createdAt)}
+                            </span>
+                          </td>
+                          <td data-label="Aksi" className="row-actions">
+                            <button
+                              type="button"
+                              className="btn btn--sm"
+                              onClick={() => openEditAccount(a)}
+                            >
+                              <IconEdit width={14} height={14} /> Edit
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn--sm btn--danger"
+                              onClick={() => setAccountDelete(a)}
+                            >
+                              <IconTrash width={14} height={14} /> Hapus
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        ) : null}
+
+        {tab === "payments" ? (
+          <div style={{ display: "grid", gap: 24 }}>
+            <div className="card">
+              <div className="card__head">
+                <div>
+                  <h2 className="card__title">Metode pembayaran</h2>
+                  <p className="card__sub">
+                    Kelola QRIS, e-wallet, dan transfer bank yang tampil di web
+                    user. QRIS default memakai gambar yang diunggah; admin bisa
+                    mengganti gambar, nomor, dan nama penerima.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn--primary btn--sm"
+                  onClick={openCreatePayment}
+                >
+                  <IconPlus width={16} height={16} /> Tambah metode
+                </button>
+              </div>
+              {paymentMethods === null ? (
+                <p className="cell-sub">Memuat metode pembayaran…</p>
+              ) : paymentMethods.length === 0 ? (
+                <div className="empty">
+                  <strong>Belum ada metode pembayaran</strong>
+                  <span>
+                    Tambahkan minimal satu agar user bisa membayar VIP.
+                  </span>
+                </div>
+              ) : (
+                <div className="pay-methods">
+                  {PAYMENT_METHOD_TYPES.map((type) => {
+                    const items = paymentMethods.filter((m) => m.type === type);
+                    if (items.length === 0) return null;
+                    return (
+                      <section key={type} className="pay-group">
+                        <h3 className="pay-group__title">
+                          {PAYMENT_TYPE_LABELS[type]}
+                        </h3>
+                        <div className="pay-grid">
+                          {items.map((m) => (
+                            <article key={m.id} className="pay-card">
+                              <div className="pay-card__head">
+                                <strong>{m.name}</strong>
+                                {m.active ? (
+                                  <span className="badge badge--ok">aktif</span>
+                                ) : (
+                                  <span className="badge badge--muted">
+                                    nonaktif
+                                  </span>
+                                )}
+                              </div>
+                              {m.type === "qris" && m.imageUrl ? (
+                                <img
+                                  className="pay-qr"
+                                  src={m.imageUrl}
+                                  alt={`QRIS ${m.name}`}
+                                  loading="lazy"
+                                />
+                              ) : null}
+                              {m.accountNumber ? (
+                                <div className="pay-row">
+                                  <span className="pay-row__key">
+                                    {m.type === "qris"
+                                      ? "NMID"
+                                      : m.type === "bank"
+                                        ? "No. rekening"
+                                        : "No. e-wallet"}
+                                  </span>
+                                  <span className="pay-row__val mono">
+                                    {m.accountNumber}
+                                  </span>
+                                </div>
+                              ) : null}
+                              {m.accountName ? (
+                                <div className="pay-row">
+                                  <span className="pay-row__key">
+                                    Atas nama
+                                  </span>
+                                  <span className="pay-row__val">
+                                    {m.accountName}
+                                  </span>
+                                </div>
+                              ) : null}
+                              {m.instructions ? (
+                                <p className="cell-sub">{m.instructions}</p>
+                              ) : null}
+                              <div className="row-actions">
+                                <button
+                                  type="button"
+                                  className="btn btn--sm"
+                                  onClick={() => openEditPayment(m)}
+                                >
+                                  <IconEdit width={14} height={14} /> Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn--sm btn--danger"
+                                  onClick={() => setPayDelete(m)}
+                                >
+                                  <IconTrash width={14} height={14} /> Hapus
+                                </button>
+                              </div>
+                            </article>
+                          ))}
+                        </div>
+                      </section>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
         ) : null}
 
         {tab === "domains" ? (
@@ -1672,6 +2228,165 @@ export function AdminApp({
                   />
                   Pendaftaran lisensi dibuka di web user
                 </label>
+
+                <div className="settings-block">
+                  <h3 className="card__title">Paket gratis</h3>
+                  <p className="card__sub">
+                    Atur apakah paket gratis bisa dibuat tanpa login dan berapa
+                    lama masa aktifnya.
+                  </p>
+                  <label className="checkbox">
+                    <input
+                      type="checkbox"
+                      checked={siteForm.freeEnabled}
+                      onChange={(e) =>
+                        setSiteForm({
+                          ...siteForm,
+                          freeEnabled: e.target.checked,
+                        })
+                      }
+                    />
+                    Paket gratis aktif di web user
+                  </label>
+                  <div className="field">
+                    <label className="field__label" htmlFor="s-free-expiry">
+                      Masa aktif gratis
+                    </label>
+                    <div className="input-group">
+                      <input
+                        id="s-free-expiry"
+                        className="control mono"
+                        type="number"
+                        min={1}
+                        max={9999}
+                        value={siteForm.freeExpiryValue}
+                        onChange={(e) =>
+                          setSiteForm({
+                            ...siteForm,
+                            freeExpiryValue: Math.max(
+                              1,
+                              Number(e.target.value) || 1,
+                            ),
+                          })
+                        }
+                      />
+                      <select
+                        className="control"
+                        style={{ width: "auto" }}
+                        value={siteForm.freeExpiryUnit}
+                        onChange={(e) =>
+                          setSiteForm({
+                            ...siteForm,
+                            freeExpiryUnit: e.target.value as ExpiryUnit,
+                          })
+                        }
+                        aria-label="Satuan masa aktif gratis"
+                      >
+                        {EXPIRY_UNITS.map((u) => (
+                          <option key={u} value={u}>
+                            {EXPIRY_UNIT_LABELS[u]}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <span className="field__hint">
+                      Contoh: 7 hari, 12 jam, atau 30 menit.
+                    </span>
+                  </div>
+                </div>
+
+                <div className="settings-block">
+                  <h3 className="card__title">Harga paket VIP</h3>
+                  <p className="card__sub">
+                    Harga per satuan waktu (Rupiah) dan harga Lifetime. Total
+                    dihitung otomatis saat user membuat atau memperpanjang
+                    lisensi VIP.
+                  </p>
+                  <div className="field">
+                    <label className="field__label" htmlFor="s-currency">
+                      Mata uang
+                    </label>
+                    <input
+                      id="s-currency"
+                      className="control mono"
+                      maxLength={8}
+                      value={siteForm.vipPrices.currency}
+                      onChange={(e) =>
+                        setSiteForm({
+                          ...siteForm,
+                          vipPrices: {
+                            ...siteForm.vipPrices,
+                            currency: e.target.value,
+                          },
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="price-grid">
+                    {EXPIRY_UNITS.map((u) => (
+                      <div className="field" key={u}>
+                        <label
+                          className="field__label"
+                          htmlFor={`s-price-${u}`}
+                        >
+                          Harga per {EXPIRY_UNIT_LABELS[u]}
+                        </label>
+                        <input
+                          id={`s-price-${u}`}
+                          className="control mono"
+                          type="number"
+                          min={0}
+                          step={500}
+                          value={siteForm.vipPrices.prices[u]}
+                          onChange={(e) =>
+                            setSiteForm({
+                              ...siteForm,
+                              vipPrices: {
+                                ...siteForm.vipPrices,
+                                prices: {
+                                  ...siteForm.vipPrices.prices,
+                                  [u]: Math.max(
+                                    0,
+                                    Math.trunc(Number(e.target.value) || 0),
+                                  ),
+                                },
+                              },
+                            })
+                          }
+                        />
+                      </div>
+                    ))}
+                    <div className="field">
+                      <label
+                        className="field__label"
+                        htmlFor="s-price-lifetime"
+                      >
+                        Harga Lifetime
+                      </label>
+                      <input
+                        id="s-price-lifetime"
+                        className="control mono"
+                        type="number"
+                        min={0}
+                        step={500}
+                        value={siteForm.vipPrices.lifetime}
+                        onChange={(e) =>
+                          setSiteForm({
+                            ...siteForm,
+                            vipPrices: {
+                              ...siteForm.vipPrices,
+                              lifetime: Math.max(
+                                0,
+                                Math.trunc(Number(e.target.value) || 0),
+                              ),
+                            },
+                          })
+                        }
+                      />
+                    </div>
+                  </div>
+                </div>
+
                 <div>
                   <button
                     type="submit"
@@ -2024,7 +2739,7 @@ export function AdminApp({
                   </div>
                   <div className="field">
                     <label className="field__label" htmlFor="f-ns">
-                      NS SlowDNS
+                      NS
                     </label>
                     <input
                       id="f-ns"
@@ -2104,7 +2819,7 @@ export function AdminApp({
                   <span className="preview__val">{previewFqdn || "—"}</span>
                 </div>
                 <div className="preview__row">
-                  <span className="preview__key">NS SlowDNS</span>
+                  <span className="preview__key">NS</span>
                   <span className="preview__val">{previewNs || "—"}</span>
                 </div>
               </div>
@@ -2341,6 +3056,33 @@ export function AdminApp({
                 </span>
               </div>
               <div>
+                <span className="detail-grid__key">Akun user</span>
+                <span className="mono">{detail.accountUsername ?? "—"}</span>
+              </div>
+              <div>
+                <span className="detail-grid__key">Bukti pembayaran</span>
+                <span>
+                  {detail.paymentSubmittedAt
+                    ? formatDate(detail.paymentSubmittedAt)
+                    : "—"}
+                  {detail.paymentRef ? ` · ${detail.paymentRef}` : ""}
+                </span>
+              </div>
+              {detail.renewal ? (
+                <div>
+                  <span className="detail-grid__key">
+                    Permintaan perpanjangan
+                  </span>
+                  <span>
+                    {detail.renewal.lifetime
+                      ? "Lifetime"
+                      : `${detail.renewal.value} ${EXPIRY_UNIT_LABELS[detail.renewal.unit ?? "days"]}`}{" "}
+                    · Rp{detail.renewal.amount.toLocaleString("id-ID")} ·{" "}
+                    {formatDate(detail.renewal.requestedAt)}
+                  </span>
+                </div>
+              ) : null}
+              <div>
                 <span className="detail-grid__key">IP VPS</span>
                 <span className="mono">{detail.ip}</span>
               </div>
@@ -2576,6 +3318,436 @@ export function AdminApp({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      ) : null}
+
+      {accountModal ? (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={
+            accountModal.mode === "create" ? "Tambah akun" : "Edit akun"
+          }
+        >
+          <div className="modal" style={{ maxWidth: 520 }}>
+            <div className="modal__head">
+              <h2 className="card__title">
+                {accountModal.mode === "create"
+                  ? "Tambah akun user"
+                  : `Edit akun ${accountModal.account.username}`}
+              </h2>
+              <button
+                type="button"
+                className="btn btn--icon btn--ghost"
+                onClick={() => setAccountModal(null)}
+                aria-label="Tutup"
+              >
+                <IconX width={18} height={18} />
+              </button>
+            </div>
+            <form className="form" onSubmit={onSaveAccount} noValidate>
+              {accountError ? (
+                <div className="alert alert--error" role="alert">
+                  {accountError}
+                </div>
+              ) : null}
+              <div className="field">
+                <label className="field__label" htmlFor="acc-username">
+                  Nama klien
+                </label>
+                <input
+                  id="acc-username"
+                  className="control mono"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  placeholder="dendikusnandi"
+                  value={accountForm.username}
+                  onChange={(e) =>
+                    setAccountForm({
+                      ...accountForm,
+                      username: sanitizeClientName(e.target.value),
+                    })
+                  }
+                  disabled={accountSaving || accountModal.mode === "edit"}
+                  required
+                />
+                <span className="field__hint">
+                  Huruf kecil dan angka tanpa spasi.
+                </span>
+              </div>
+              <div className="field">
+                <label className="field__label" htmlFor="acc-password">
+                  {accountModal.mode === "create"
+                    ? "Password"
+                    : "Password baru (kosongkan jika tidak diubah)"}
+                </label>
+                <input
+                  id="acc-password"
+                  className="control"
+                  type="password"
+                  autoComplete="new-password"
+                  value={accountForm.password}
+                  onChange={(e) =>
+                    setAccountForm({
+                      ...accountForm,
+                      password: e.target.value,
+                    })
+                  }
+                  disabled={accountSaving}
+                  required={accountModal.mode === "create"}
+                />
+                <span className="field__hint">Minimal 8 karakter.</span>
+              </div>
+              {accountModal.mode === "edit" ? (
+                <div className="field">
+                  <label className="field__label" htmlFor="acc-status">
+                    Status akun
+                  </label>
+                  <select
+                    id="acc-status"
+                    className="control"
+                    value={accountForm.status}
+                    onChange={(e) =>
+                      setAccountForm({
+                        ...accountForm,
+                        status: e.target.value as AccountForm["status"],
+                      })
+                    }
+                    disabled={accountSaving}
+                  >
+                    <option value="active">Aktif</option>
+                    <option value="suspended">Ditangguhkan</option>
+                  </select>
+                </div>
+              ) : null}
+              <div className="field">
+                <label className="field__label" htmlFor="acc-notes">
+                  Catatan admin
+                </label>
+                <input
+                  id="acc-notes"
+                  className="control"
+                  maxLength={500}
+                  value={accountForm.notes}
+                  onChange={(e) =>
+                    setAccountForm({ ...accountForm, notes: e.target.value })
+                  }
+                  disabled={accountSaving}
+                />
+              </div>
+              <div className="modal__actions">
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => setAccountModal(null)}
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn--primary"
+                  disabled={accountSaving}
+                >
+                  {accountSaving ? "Menyimpan…" : "Simpan akun"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      ) : null}
+
+      {accountDelete ? (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Hapus akun"
+        >
+          <div className="modal" style={{ maxWidth: 480 }}>
+            <div className="modal__head">
+              <h2 className="card__title">
+                Hapus akun {accountDelete.username}?
+              </h2>
+              <button
+                type="button"
+                className="btn btn--icon btn--ghost"
+                onClick={() => setAccountDelete(null)}
+                aria-label="Tutup"
+              >
+                <IconX width={18} height={18} />
+              </button>
+            </div>
+            <p className="card__sub">
+              Lisensi milik akun ini tetap ada, tetapi tidak lagi terhubung ke
+              akun.
+            </p>
+            <div className="modal__actions">
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setAccountDelete(null)}
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                className="btn btn--danger"
+                onClick={() => void onDeleteAccount()}
+              >
+                Hapus akun
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {payModal ? (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={
+            payModal.mode === "create"
+              ? "Tambah metode pembayaran"
+              : "Edit metode pembayaran"
+          }
+        >
+          <div className="modal" style={{ maxWidth: 560 }}>
+            <div className="modal__head">
+              <h2 className="card__title">
+                {payModal.mode === "create"
+                  ? "Tambah metode pembayaran"
+                  : `Edit ${payModal.method.name}`}
+              </h2>
+              <button
+                type="button"
+                className="btn btn--icon btn--ghost"
+                onClick={() => setPayModal(null)}
+                aria-label="Tutup"
+              >
+                <IconX width={18} height={18} />
+              </button>
+            </div>
+            <form className="form" onSubmit={onSavePayment} noValidate>
+              {payError ? (
+                <div className="alert alert--error" role="alert">
+                  {payError}
+                </div>
+              ) : null}
+              <div className="field">
+                <label className="field__label" htmlFor="pay-type">
+                  Jenis
+                </label>
+                <select
+                  id="pay-type"
+                  className="control"
+                  value={payForm.type}
+                  onChange={(e) =>
+                    setPayForm({
+                      ...payForm,
+                      type: e.target.value as PaymentMethodType,
+                    })
+                  }
+                  disabled={paySaving}
+                >
+                  {PAYMENT_METHOD_TYPES.map((t) => (
+                    <option key={t} value={t}>
+                      {PAYMENT_TYPE_LABELS[t]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label className="field__label" htmlFor="pay-name">
+                  Nama metode
+                </label>
+                <input
+                  id="pay-name"
+                  className="control"
+                  placeholder="Contoh: DANA, BCA, QRIS"
+                  maxLength={80}
+                  value={payForm.name}
+                  onChange={(e) =>
+                    setPayForm({ ...payForm, name: e.target.value })
+                  }
+                  disabled={paySaving}
+                  required
+                />
+              </div>
+              <div className="field">
+                <label className="field__label" htmlFor="pay-number">
+                  {payForm.type === "qris"
+                    ? "NMID"
+                    : payForm.type === "bank"
+                      ? "Nomor rekening"
+                      : "Nomor e-wallet"}
+                </label>
+                <input
+                  id="pay-number"
+                  className="control mono"
+                  maxLength={120}
+                  value={payForm.accountNumber}
+                  onChange={(e) =>
+                    setPayForm({ ...payForm, accountNumber: e.target.value })
+                  }
+                  disabled={paySaving}
+                />
+              </div>
+              <div className="field">
+                <label className="field__label" htmlFor="pay-owner">
+                  Atas nama
+                </label>
+                <input
+                  id="pay-owner"
+                  className="control"
+                  maxLength={120}
+                  value={payForm.accountName}
+                  onChange={(e) =>
+                    setPayForm({ ...payForm, accountName: e.target.value })
+                  }
+                  disabled={paySaving}
+                />
+              </div>
+              <div className="field">
+                <label className="field__label" htmlFor="pay-instructions">
+                  Instruksi pembayaran
+                </label>
+                <textarea
+                  id="pay-instructions"
+                  className="control"
+                  rows={3}
+                  maxLength={1000}
+                  value={payForm.instructions}
+                  onChange={(e) =>
+                    setPayForm({ ...payForm, instructions: e.target.value })
+                  }
+                  disabled={paySaving}
+                />
+              </div>
+              {payForm.type === "qris" ? (
+                <div className="field">
+                  <label className="field__label" htmlFor="pay-image">
+                    Gambar QRIS (URL atau unggah file)
+                  </label>
+                  <input
+                    id="pay-image"
+                    className="control"
+                    placeholder="/payment/qris.png atau https://…"
+                    value={
+                      payForm.imageUrl.startsWith("data:")
+                        ? "(gambar diunggah)"
+                        : payForm.imageUrl
+                    }
+                    onChange={(e) =>
+                      setPayForm({ ...payForm, imageUrl: e.target.value })
+                    }
+                    disabled={paySaving}
+                  />
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    aria-label="Unggah gambar QRIS"
+                    onChange={(e) =>
+                      onPaymentImageFile(e.target.files?.[0] ?? null)
+                    }
+                    disabled={paySaving}
+                  />
+                  {payForm.imageUrl ? (
+                    <img
+                      className="pay-qr"
+                      src={payForm.imageUrl}
+                      alt="Pratinjau QRIS"
+                    />
+                  ) : null}
+                </div>
+              ) : null}
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={payForm.active}
+                  onChange={(e) =>
+                    setPayForm({ ...payForm, active: e.target.checked })
+                  }
+                  disabled={paySaving}
+                />
+                Tampilkan di web user
+              </label>
+              <div className="field">
+                <label className="field__label" htmlFor="pay-order">
+                  Urutan tampil
+                </label>
+                <input
+                  id="pay-order"
+                  className="control mono"
+                  type="number"
+                  value={payForm.sortOrder}
+                  onChange={(e) =>
+                    setPayForm({ ...payForm, sortOrder: e.target.value })
+                  }
+                  disabled={paySaving}
+                />
+              </div>
+              <div className="modal__actions">
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => setPayModal(null)}
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn--primary"
+                  disabled={paySaving}
+                >
+                  {paySaving ? "Menyimpan…" : "Simpan metode"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      ) : null}
+
+      {payDelete ? (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Hapus metode pembayaran"
+        >
+          <div className="modal" style={{ maxWidth: 480 }}>
+            <div className="modal__head">
+              <h2 className="card__title">Hapus metode {payDelete.name}?</h2>
+              <button
+                type="button"
+                className="btn btn--icon btn--ghost"
+                onClick={() => setPayDelete(null)}
+                aria-label="Tutup"
+              >
+                <IconX width={18} height={18} />
+              </button>
+            </div>
+            <p className="card__sub">
+              Metode ini tidak akan tampil lagi di web user.
+            </p>
+            <div className="modal__actions">
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setPayDelete(null)}
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                className="btn btn--danger"
+                onClick={() => void onDeletePayment()}
+              >
+                Hapus metode
+              </button>
+            </div>
           </div>
         </div>
       ) : null}

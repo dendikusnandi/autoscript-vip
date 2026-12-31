@@ -1,4 +1,4 @@
-/** Skema SQLite/D1. File migrasi D1 ada di migrations/0001_init.sql (isi sama). */
+/** Skema SQLite/D1. File migrasi D1 ada di migrations/0001_init.sql, 0002, 0003. */
 export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS domains (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -32,6 +32,15 @@ CREATE TABLE IF NOT EXISTS licenses (
   dns_ns_id TEXT,
   dns_created_at TEXT,
   activated_at TEXT,
+  account_id INTEGER,
+  payment_method_id INTEGER,
+  payment_ref TEXT NOT NULL DEFAULT '',
+  payment_submitted_at TEXT,
+  renew_value INTEGER,
+  renew_unit TEXT,
+  renew_lifetime INTEGER NOT NULL DEFAULT 0,
+  renew_amount INTEGER NOT NULL DEFAULT 0,
+  renew_requested_at TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -51,8 +60,32 @@ CREATE TABLE IF NOT EXISTS rate_limits (
   count INTEGER NOT NULL,
   reset_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS accounts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  username TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'suspended')),
+  notes TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS payment_methods (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  type TEXT NOT NULL CHECK (type IN ('ewallet', 'bank', 'qris')),
+  name TEXT NOT NULL,
+  account_number TEXT NOT NULL DEFAULT '',
+  account_name TEXT NOT NULL DEFAULT '',
+  instructions TEXT NOT NULL DEFAULT '',
+  image_url TEXT NOT NULL DEFAULT '',
+  active INTEGER NOT NULL DEFAULT 1,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_licenses_domain ON licenses(domain);
 CREATE INDEX IF NOT EXISTS idx_licenses_status ON licenses(status);
+CREATE INDEX IF NOT EXISTS idx_licenses_account ON licenses(account_id);
+CREATE INDEX IF NOT EXISTS idx_payment_methods_type ON payment_methods(type);
 CREATE INDEX IF NOT EXISTS idx_events_created ON events(created_at);
 CREATE INDEX IF NOT EXISTS idx_events_license ON events(license_id);
 `;

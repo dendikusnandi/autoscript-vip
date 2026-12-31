@@ -100,6 +100,16 @@ for item in "${EXTRA_FILES[@]}"; do
     rm -f "$TMP/extra"
 done
 
+# Pemeriksa izin lisensi tiap menit: kunci koneksi saat kedaluwarsa, buka lagi setelah diperpanjang.
+if [ -d /etc/cron.d ]; then
+    cat >/etc/cron.d/autoscript-license <<'EOF'
+SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+* * * * * root /usr/local/sbin/license-check --enforce >/dev/null 2>&1
+EOF
+    chmod 644 /etc/cron.d/autoscript-license 2>/dev/null || true
+fi
+
 clear
 printf '\n'
 ui_header "HASIL UPDATE MENU"

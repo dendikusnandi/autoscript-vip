@@ -10,8 +10,12 @@ import {
   removeLicenseDns,
 } from "./dns.js";
 import {
+  accountIdFromCookie,
+  accountSessionCookie,
+  clearAccountSessionCookie,
   clearSessionCookie,
   clearVipSessionCookie,
+  createAccountToken,
   createSessionToken,
   createVipToken,
   hashPassword,
@@ -23,13 +27,19 @@ import {
   vipSessionCookie,
   type AuthDeps,
 } from "./auth.js";
-import type { Store, UpdateLicensePatch } from "./store.js";
+import { ACCOUNT_SESSION_DAYS } from "./auth.js";
 import {
-  FREE_EXPIRY_DAYS,
+  DEFAULT_QRIS_PAYMENT_METHOD,
+  type Store,
+  type UpdateLicensePatch,
+} from "./store.js";
+import {
   addDuration,
+  computeVipPrice,
   fqdnFor,
   hostWithoutPort,
   isExpiredAt,
+  isPaymentMethodType,
   isValidDomainName,
   isValidLicenseCode,
   isValidPublicIpv4,
@@ -37,14 +47,16 @@ import {
   normalizeSubdomain,
   nsFqdnFor,
   sanitizeClientName,
+  validateAccountPassword,
   validateClientName,
   validateCustomFqdn,
   validateCustomNs,
   validateExpiryDuration,
   validateSubdomainLabel,
 } from "../shared/validation.js";
-import type { ExpiryUnit } from "../shared/validation.js";
+import type { ExpiryUnit, PaymentMethodType } from "../shared/validation.js";
 import type {
+  AccountInfo,
   ActivateResult,
   AdminSettings,
   ApiError,
@@ -53,6 +65,7 @@ import type {
   LicensePlan,
   LicenseStatus,
   MetaResponse,
+  PaymentMethodInfo,
   PublicLicenseResult,
   PublicLicenseStatus,
   SetupCheckReason,
@@ -74,7 +87,10 @@ const RATE = {
   setup: { limit: 30, windowMs: 60_000 },
   login: { limit: 10, windowMs: 10 * 60_000 },
   vip: { limit: 10, windowMs: 10 * 60_000 },
+  account: { limit: 20, windowMs: 10 * 60_000 },
 };
+
+const MAX_PAYMENT_IMAGE_LENGTH = 2_500_000;
 
 const LICENSE_STATUSES: readonly string[] = ["issued", "active", "revoked"];
 
@@ -555,18 +571,127 @@ function route(
   routes.push({ method, pattern, access, handler });
 }
 
+function formatRupiah(amount: number): string {
+  const n = Math.max(0, Math.trunc(amount));
+  return `Rp${n.toLocaleString("id-ID")}`;
+}
+
+async function accountFromRequest(
+  request: Request,
+  deps: AppDeps,
+  auth: AuthDeps,
+): Promise<AccountInfo | null> {
+  const id = await accountIdFromCookie(
+    request.headers.get("cookie") ?? undefined,
+    auth,
+  );
+  if (!id) return null;
+  const account = await deps.store.getAccountById(id);
+  if (!account || account.status !== "active") return null;
+  return account;
+}
+
+function publicPaymentMethod(m: PaymentMethodInfo): PaymentMethodInfo {
+  return { ...m };
+}
+
+function parsePaymentMethodInput(
+  body: Record<string, unknown>,
+  existing?: PaymentMethodInfo,
+):
+  | { ok: true; value: Record<string, unknown> }
+  | { ok: false; error: string; field?: string } {
+  const out: Record<string, unknown> = {};
+  if (body.type !== undefined || !existing) {
+    const rawType = typeof body.type === "string" ? body.type.trim() : "";
+    if (!isPaymentMethodType(rawType))
+      return {
+        ok: false,
+        error: "Jenis pembayaran tidak valid.",
+        field: "type",
+      };
+    out.type = rawType;
+  }
+  if (body.name !== undefined || !existing) {
+    const name =
+      typeof body.name === "string" ? body.name.trim().slice(0, 80) : "";
+    if (!name)
+      return { ok: false, error: "Nama metode wajib diisi.", field: "name" };
+    out.name = name;
+  }
+  if (body.accountNumber !== undefined) {
+    const v =
+      typeof body.accountNumber === "string"
+        ? body.accountNumber.trim().slice(0, 120)
+        : "";
+    out.accountNumber = v;
+  }
+  if (body.accountName !== undefined) {
+    const v =
+      typeof body.accountName === "string"
+        ? body.accountName.trim().slice(0, 120)
+        : "";
+    out.accountName = v;
+  }
+  if (body.instructions !== undefined) {
+    const v =
+      typeof body.instructions === "string"
+        ? body.instructions.trim().slice(0, 1000)
+        : "";
+    out.instructions = v;
+  }
+  if (body.imageUrl !== undefined) {
+    const v = typeof body.imageUrl === "string" ? body.imageUrl.trim() : "";
+    if (v.length > MAX_PAYMENT_IMAGE_LENGTH)
+      return {
+        ok: false,
+        error: "Gambar QRIS terlalu besar (maksimal sekitar 1,8 MB).",
+        field: "imageUrl",
+      };
+    if (v && !/^(https?:\/\/|\/|data:image\/)/i.test(v))
+      return {
+        ok: false,
+        error: "URL gambar harus diawali https://, /, atau data:image/.",
+        field: "imageUrl",
+      };
+    out.imageUrl = v;
+  }
+  if (body.active !== undefined) out.active = Boolean(body.active);
+  if (body.sortOrder !== undefined) {
+    const n = Number(body.sortOrder);
+    out.sortOrder = Number.isFinite(n) ? Math.trunc(n) : 0;
+  }
+  return { ok: true, value: out };
+}
+
 // ---------- Meta ----------
-route("GET", /^\/api\/meta$/, "any", async ({ deps, mode }) => {
+route("GET", /^\/api\/meta$/, "any", async ({ deps, mode, request, auth }) => {
   const settings = await deps.store.getPublicSettings();
   const domains = await deps.store.listDomains(true);
+  const paymentMethods =
+    mode === "admin"
+      ? await deps.store.listPaymentMethods(false)
+      : await deps.store.listPaymentMethods(true);
+  const account =
+    mode === "user" ? await accountFromRequest(request, deps, auth) : null;
   const body: MetaResponse = {
     mode,
     settings,
     domains: domains
       .filter((d) => (mode === "admin" ? true : d.active))
       .map((d) => ({ name: d.name })),
+    paymentMethods: paymentMethods.map(publicPaymentMethod),
+    account,
   };
   return json(200, { ok: true, ...body });
+});
+
+route("GET", /^\/api\/public\/payment-methods$/, "user", async ({ deps }) => {
+  const methods = await deps.store.listPaymentMethods(true);
+  return json(200, {
+    ok: true,
+    paymentMethods: methods.map(publicPaymentMethod),
+  });
 });
 
 // ---------- Public (user web) ----------
@@ -574,7 +699,7 @@ route(
   "POST",
   /^\/api\/public\/licenses$/,
   "user",
-  async ({ deps, ip, body }) => {
+  async ({ deps, ip, body, request, auth }) => {
     const { store } = deps;
     if (
       !(await store.takeRateLimit(
@@ -592,10 +717,29 @@ route(
     if (!settings.registrationOpen) {
       return fail(403, "Pendaftaran lisensi sedang ditutup. Hubungi admin.");
     }
-    const parsed = await parseLicenseInput(body, store, {
-      admin: false,
-      requireActiveDomain: true,
-    });
+    const requestedPlan =
+      typeof body.plan === "string" && body.plan === "vip" ? "vip" : "free";
+    const account = await accountFromRequest(request, deps, auth);
+    if (requestedPlan === "vip" && !account) {
+      return fail(
+        401,
+        "Paket VIP memerlukan akun. Silakan daftar atau masuk dulu.",
+      );
+    }
+    if (requestedPlan === "free" && !settings.freeEnabled) {
+      return fail(
+        403,
+        "Paket gratis sedang dinonaktifkan. Silakan pilih paket VIP.",
+      );
+    }
+    const parsed = await parseLicenseInput(
+      { ...body, plan: requestedPlan },
+      store,
+      {
+        admin: false,
+        requireActiveDomain: true,
+      },
+    );
     if (!parsed.ok) return fail(400, parsed.error, parsed.field);
     const input = parsed.value;
 
@@ -616,7 +760,7 @@ route(
     if (await store.getLicenseByNsFqdn(input.nsFqdn)) {
       return fail(
         409,
-        `NS SlowDNS ${input.nsFqdn} sudah dipakai lisensi lain.`,
+        `NS ${input.nsFqdn} sudah dipakai lisensi lain.`,
         input.subdomainMode === "custom" ? "nsFqdn" : "subdomain",
       );
     }
@@ -626,9 +770,13 @@ route(
     if (input.plan === "free") {
       expiryFields = {
         lifetime: false,
-        expiresAt: addDuration(now, FREE_EXPIRY_DAYS, "days").toISOString(),
-        expiryValue: FREE_EXPIRY_DAYS,
-        expiryUnit: "days",
+        expiresAt: addDuration(
+          now,
+          settings.freeExpiryValue,
+          settings.freeExpiryUnit,
+        ).toISOString(),
+        expiryValue: settings.freeExpiryValue,
+        expiryUnit: settings.freeExpiryUnit,
       };
     } else if (input.expiry?.kind === "lifetime") {
       expiryFields = {
@@ -653,6 +801,15 @@ route(
       };
     }
 
+    const amount =
+      input.plan === "vip" && input.expiry
+        ? computeVipPrice(
+            input.expiry,
+            settings.vipPrices.prices,
+            settings.vipPrices.lifetime,
+          )
+        : 0;
+
     const lic = await store.createLicense({
       ip: input.ip,
       domain: input.domain,
@@ -669,11 +826,12 @@ route(
       expiryUnit: expiryFields.expiryUnit,
       paid: input.plan === "free",
       paidAt: null,
-      paidAmount: 0,
+      paidAmount: amount,
+      accountId: account?.id ?? null,
     });
     const planLabel =
       input.plan === "free"
-        ? `gratis ${FREE_EXPIRY_DAYS} hari`
+        ? `gratis ${settings.freeExpiryValue} ${settings.freeExpiryUnit}`
         : input.expiry?.kind === "lifetime"
           ? "VIP Lifetime (menunggu verifikasi pembayaran)"
           : `VIP ${input.expiry?.value ?? 0} ${input.expiry?.unit ?? ""} (menunggu verifikasi pembayaran)`;
@@ -863,11 +1021,7 @@ route(
       }
       const otherNs = await store.getLicenseByNsFqdn(nsFqdn);
       if (otherNs && otherNs.id !== lic.id) {
-        return fail(
-          409,
-          `NS SlowDNS ${nsFqdn} sudah dipakai lisensi lain.`,
-          "nsFqdn",
-        );
+        return fail(409, `NS ${nsFqdn} sudah dipakai lisensi lain.`, "nsFqdn");
       }
       const firstDot = fqdn.indexOf(".");
       patch.fqdn = fqdn;
@@ -887,6 +1041,230 @@ route(
       ok: true,
       license: await buildPublicStatus(deps, updated ?? lic),
     });
+  },
+);
+
+// ---------- Akun user (daftar / login) ----------
+route(
+  "POST",
+  /^\/api\/public\/account\/register$/,
+  "user",
+  async ({ deps, ip, body, auth }) => {
+    const { store } = deps;
+    if (
+      !(await store.takeRateLimit(
+        `register:${ip}`,
+        RATE.account.limit,
+        RATE.account.windowMs,
+      ))
+    ) {
+      return fail(
+        429,
+        "Terlalu banyak percobaan. Coba lagi beberapa menit lagi.",
+      );
+    }
+    const rawUsername = typeof body.username === "string" ? body.username : "";
+    const nameError = validateClientName(rawUsername);
+    if (nameError) return fail(400, nameError, "username");
+    const username = sanitizeClientName(rawUsername);
+    const password = typeof body.password === "string" ? body.password : "";
+    const passError = validateAccountPassword(password);
+    if (passError) return fail(400, passError, "password");
+    if (await store.getAccountByUsername(username)) {
+      return fail(
+        409,
+        "Nama klien sudah terdaftar. Silakan masuk atau pakai nama lain.",
+        "username",
+      );
+    }
+    const passwordHash = await hashPassword(password);
+    const account = await store.createAccount({ username, passwordHash });
+    if (!account) {
+      return fail(
+        409,
+        "Nama klien sudah terdaftar. Silakan masuk.",
+        "username",
+      );
+    }
+    const token = await createAccountToken(
+      auth.sessionSecret,
+      account.id,
+      ACCOUNT_SESSION_DAYS,
+    );
+    await store.logEvent(
+      "account_registered",
+      `Akun ${account.username} mendaftar dari ${ip}`,
+    );
+    return json(
+      201,
+      { ok: true, account, licenses: [] },
+      { "Set-Cookie": accountSessionCookie(token, auth) },
+    );
+  },
+);
+
+route(
+  "POST",
+  /^\/api\/public\/account\/login$/,
+  "user",
+  async ({ deps, ip, body, auth }) => {
+    const { store } = deps;
+    if (
+      !(await store.takeRateLimit(
+        `account-login:${ip}`,
+        RATE.login.limit,
+        RATE.login.windowMs,
+      ))
+    ) {
+      return fail(429, "Terlalu banyak percobaan masuk. Coba lagi nanti.");
+    }
+    const username = sanitizeClientName(
+      typeof body.username === "string" ? body.username : "",
+    );
+    const password = typeof body.password === "string" ? body.password : "";
+    if (!username || !password) {
+      return fail(400, "Nama klien dan password wajib diisi.");
+    }
+    const found = await store.getAccountPasswordHashByUsername(username);
+    if (!found || !(await verifyPassword(password, found.passwordHash))) {
+      return fail(401, "Nama klien atau password salah.");
+    }
+    if (found.status !== "active") {
+      return fail(403, "Akun ditangguhkan. Hubungi admin.");
+    }
+    const account = await store.getAccountById(found.id);
+    if (!account) return fail(401, "Akun tidak ditemukan.");
+    const licenses = await store.listLicensesByAccount(account.id);
+    const token = await createAccountToken(
+      auth.sessionSecret,
+      account.id,
+      ACCOUNT_SESSION_DAYS,
+    );
+    await store.logEvent(
+      "account_login",
+      `Akun ${account.username} masuk dari ${ip}`,
+    );
+    return json(
+      200,
+      { ok: true, account, licenses },
+      { "Set-Cookie": accountSessionCookie(token, auth) },
+    );
+  },
+);
+
+route("POST", /^\/api\/public\/account\/logout$/, "user", async ({ auth }) => {
+  return json(
+    200,
+    { ok: true },
+    { "Set-Cookie": clearAccountSessionCookie(auth) },
+  );
+});
+
+route(
+  "GET",
+  /^\/api\/public\/account\/me$/,
+  "user",
+  async ({ deps, request, auth }) => {
+    const account = await accountFromRequest(request, deps, auth);
+    if (!account) return fail(401, "Silakan masuk dulu.");
+    const licenses = await deps.store.listLicensesByAccount(account.id);
+    return json(200, { ok: true, account, licenses });
+  },
+);
+
+route(
+  "PUT",
+  /^\/api\/public\/account\/password$/,
+  "user",
+  async ({ deps, request, auth, body }) => {
+    const { store } = deps;
+    const account = await accountFromRequest(request, deps, auth);
+    if (!account) return fail(401, "Silakan masuk dulu.");
+    const current = typeof body.current === "string" ? body.current : "";
+    const next = typeof body.next === "string" ? body.next : "";
+    const hash = await store.getAccountPasswordHash(account.id);
+    if (!hash || !(await verifyPassword(current, hash))) {
+      return fail(400, "Password saat ini salah.", "current");
+    }
+    const err = validateAccountPassword(next);
+    if (err) return fail(400, err, "next");
+    await store.updateAccount(account.id, {
+      passwordHash: await hashPassword(next),
+    });
+    await store.logEvent(
+      "account_password_changed",
+      `Akun ${account.username} mengganti password`,
+    );
+    return json(200, { ok: true });
+  },
+);
+
+route(
+  "POST",
+  /^\/api\/public\/account\/licenses\/(\d+)\/payment$/,
+  "user",
+  async ({ deps, request, auth, params, body }) => {
+    const { store } = deps;
+    const account = await accountFromRequest(request, deps, auth);
+    if (!account) return fail(401, "Silakan masuk dulu.");
+    const id = Number(params[0]);
+    const lic = Number.isInteger(id) ? await store.getLicenseById(id) : null;
+    if (!lic || lic.accountId !== account.id) {
+      return fail(404, "Lisensi tidak ditemukan di akun Anda.");
+    }
+    if (lic.status === "revoked") {
+      return fail(403, "Lisensi ini sudah dicabut oleh admin.");
+    }
+    const settings = await store.getPublicSettings();
+    const methodId =
+      body.paymentMethodId === undefined || body.paymentMethodId === null
+        ? lic.paymentMethodId
+        : Number(body.paymentMethodId);
+    const method = methodId ? await store.getPaymentMethodById(methodId) : null;
+    if (!method || !method.active) {
+      return fail(
+        400,
+        "Pilih metode pembayaran yang tersedia.",
+        "paymentMethodId",
+      );
+    }
+    const paymentRef =
+      typeof body.paymentRef === "string"
+        ? body.paymentRef.trim().slice(0, 300)
+        : lic.paymentRef;
+    const patch: UpdateLicensePatch = {
+      paymentMethodId: method.id,
+      paymentRef,
+      paymentSubmittedAt: nowIso(),
+    };
+    let message = "";
+    if (!lic.paid) {
+      message = `Pembayaran lisensi ${lic.code} dikonfirmasi pembeli (${formatRupiah(lic.paidAmount)}, ${method.name})`;
+    } else {
+      const expiryParsed = parseExpiryInput(body.expiry);
+      if (!expiryParsed.ok) return fail(400, expiryParsed.error, "expiry");
+      if (!expiryParsed.value) {
+        return fail(400, "Pilih durasi perpanjangan atau Lifetime.", "expiry");
+      }
+      const amount = computeVipPrice(
+        expiryParsed.value,
+        settings.vipPrices.prices,
+        settings.vipPrices.lifetime,
+      );
+      patch.renewLifetime = expiryParsed.value.kind === "lifetime";
+      patch.renewValue =
+        expiryParsed.value.kind === "duration"
+          ? expiryParsed.value.value
+          : null;
+      patch.renewUnit =
+        expiryParsed.value.kind === "duration" ? expiryParsed.value.unit : null;
+      patch.renewAmount = amount;
+      patch.renewRequestedAt = nowIso();
+      message = `Permintaan perpanjangan lisensi ${lic.code} (${formatRupiah(amount)}, ${method.name})`;
+    }
+    const updated = await store.updateLicense(lic.id, patch);
+    await store.logEvent("payment_submitted", message, lic.id);
+    return json(200, { ok: true, license: updated ?? lic });
   },
 );
 
@@ -1341,7 +1719,7 @@ route(
     if (await store.getLicenseByNsFqdn(input.nsFqdn)) {
       return fail(
         409,
-        `NS SlowDNS ${input.nsFqdn} sudah dipakai lisensi lain.`,
+        `NS ${input.nsFqdn} sudah dipakai lisensi lain.`,
         input.subdomainMode === "custom" ? "nsFqdn" : "subdomain",
       );
     }
@@ -1351,11 +1729,16 @@ route(
     if (input.expiry) {
       expiryFields = expiryToFields(input.expiry, now);
     } else if (input.plan === "free") {
+      const freeSettings = await store.getPublicSettings();
       expiryFields = {
         lifetime: false,
-        expiresAt: addDuration(now, FREE_EXPIRY_DAYS, "days").toISOString(),
-        expiryValue: FREE_EXPIRY_DAYS,
-        expiryUnit: "days",
+        expiresAt: addDuration(
+          now,
+          freeSettings.freeExpiryValue,
+          freeSettings.freeExpiryUnit,
+        ).toISOString(),
+        expiryValue: freeSettings.freeExpiryValue,
+        expiryUnit: freeSettings.freeExpiryUnit,
       };
     } else {
       expiryFields = {
@@ -1473,7 +1856,7 @@ route(
     if (otherByNs && otherByNs.id !== id) {
       return fail(
         409,
-        `NS SlowDNS ${input.nsFqdn} sudah dipakai lisensi lain.`,
+        `NS ${input.nsFqdn} sudah dipakai lisensi lain.`,
         input.subdomainMode === "custom" ? "nsFqdn" : "subdomain",
       );
     }
@@ -1748,6 +2131,7 @@ route(
         expiresAt: null,
         expiryValue: null,
         expiryUnit: null,
+        clearRenewal: true,
       };
     } else {
       const now = new Date();
@@ -1767,6 +2151,7 @@ route(
         expiresAt: next.toISOString(),
         expiryValue: expiryParsed.value.value,
         expiryUnit: expiryParsed.value.unit,
+        clearRenewal: true,
       };
     }
     const updated = await store.updateLicense(id, patch);
@@ -1930,6 +2315,197 @@ route(
   },
 );
 
+// ---------- Admin: akun user ----------
+route(
+  "GET",
+  /^\/api\/admin\/accounts$/,
+  "admin-auth",
+  async ({ deps, url }) => {
+    const q = url.searchParams.get("q") ?? undefined;
+    const accounts = await deps.store.listAccounts(q);
+    return json(200, { ok: true, accounts });
+  },
+);
+
+route(
+  "POST",
+  /^\/api\/admin\/accounts$/,
+  "admin-auth",
+  async ({ deps, body }) => {
+    const { store } = deps;
+    const rawUsername = typeof body.username === "string" ? body.username : "";
+    const nameError = validateClientName(rawUsername);
+    if (nameError) return fail(400, nameError, "username");
+    const username = sanitizeClientName(rawUsername);
+    const password = typeof body.password === "string" ? body.password : "";
+    const passError = validateAccountPassword(password);
+    if (passError) return fail(400, passError, "password");
+    if (await store.getAccountByUsername(username)) {
+      return fail(409, "Nama klien sudah terdaftar.", "username");
+    }
+    const notes =
+      typeof body.notes === "string" ? body.notes.trim().slice(0, 500) : "";
+    const account = await store.createAccount({
+      username,
+      passwordHash: await hashPassword(password),
+      notes,
+    });
+    if (!account) return fail(409, "Nama klien sudah terdaftar.", "username");
+    await store.logEvent(
+      "account_created",
+      `Admin membuat akun ${account.username}`,
+    );
+    return json(201, { ok: true, account });
+  },
+);
+
+route(
+  "PUT",
+  /^\/api\/admin\/accounts\/(\d+)$/,
+  "admin-auth",
+  async ({ deps, params, body }) => {
+    const { store } = deps;
+    const id = Number(params[0]);
+    const current = Number.isInteger(id)
+      ? await store.getAccountById(id)
+      : null;
+    if (!current) return fail(404, "Akun tidak ditemukan.");
+    const patch: {
+      status?: "active" | "suspended";
+      notes?: string;
+      passwordHash?: string;
+    } = {};
+    if (body.status !== undefined) {
+      if (body.status !== "active" && body.status !== "suspended") {
+        return fail(400, "Status akun tidak valid.", "status");
+      }
+      patch.status = body.status;
+    }
+    if (body.notes !== undefined) {
+      patch.notes =
+        typeof body.notes === "string" ? body.notes.trim().slice(0, 500) : "";
+    }
+    if (typeof body.password === "string" && body.password.length > 0) {
+      const passError = validateAccountPassword(body.password);
+      if (passError) return fail(400, passError, "password");
+      patch.passwordHash = await hashPassword(body.password);
+    }
+    const updated = await store.updateAccount(id, patch);
+    await store.logEvent(
+      "account_updated",
+      `Admin memperbarui akun ${current.username}`,
+    );
+    return json(200, { ok: true, account: updated });
+  },
+);
+
+route(
+  "DELETE",
+  /^\/api\/admin\/accounts\/(\d+)$/,
+  "admin-auth",
+  async ({ deps, params }) => {
+    const { store } = deps;
+    const id = Number(params[0]);
+    const current = Number.isInteger(id)
+      ? await store.getAccountById(id)
+      : null;
+    if (!current) return fail(404, "Akun tidak ditemukan.");
+    await store.deleteAccount(id);
+    await store.logEvent(
+      "account_deleted",
+      `Admin menghapus akun ${current.username}`,
+    );
+    return json(200, { ok: true });
+  },
+);
+
+// ---------- Admin: metode pembayaran ----------
+route(
+  "GET",
+  /^\/api\/admin\/payment-methods$/,
+  "admin-auth",
+  async ({ deps }) => {
+    const paymentMethods = await deps.store.listPaymentMethods(false);
+    return json(200, { ok: true, paymentMethods });
+  },
+);
+
+route(
+  "POST",
+  /^\/api\/admin\/payment-methods$/,
+  "admin-auth",
+  async ({ deps, body }) => {
+    const parsed = parsePaymentMethodInput(body);
+    if (!parsed.ok) return fail(400, parsed.error, parsed.field);
+    const input = parsed.value;
+    const created = await deps.store.addPaymentMethod({
+      type: input.type as PaymentMethodType,
+      name: input.name as string,
+      accountNumber: input.accountNumber as string | undefined,
+      accountName: input.accountName as string | undefined,
+      instructions: input.instructions as string | undefined,
+      imageUrl: input.imageUrl as string | undefined,
+      active: input.active as boolean | undefined,
+      sortOrder: input.sortOrder as number | undefined,
+    });
+    await deps.store.logEvent(
+      "payment_method_added",
+      `Metode pembayaran ${created.name} (${created.type}) ditambahkan`,
+    );
+    return json(201, { ok: true, paymentMethod: created });
+  },
+);
+
+route(
+  "PUT",
+  /^\/api\/admin\/payment-methods\/(\d+)$/,
+  "admin-auth",
+  async ({ deps, params, body }) => {
+    const id = Number(params[0]);
+    const current = Number.isInteger(id)
+      ? await deps.store.getPaymentMethodById(id)
+      : null;
+    if (!current) return fail(404, "Metode pembayaran tidak ditemukan.");
+    const parsed = parsePaymentMethodInput(body, current);
+    if (!parsed.ok) return fail(400, parsed.error, parsed.field);
+    const input = parsed.value;
+    const updated = await deps.store.updatePaymentMethod(id, {
+      type: input.type as PaymentMethodType | undefined,
+      name: input.name as string | undefined,
+      accountNumber: input.accountNumber as string | undefined,
+      accountName: input.accountName as string | undefined,
+      instructions: input.instructions as string | undefined,
+      imageUrl: input.imageUrl as string | undefined,
+      active: input.active as boolean | undefined,
+      sortOrder: input.sortOrder as number | undefined,
+    });
+    await deps.store.logEvent(
+      "payment_method_updated",
+      `Metode pembayaran ${current.name} diperbarui`,
+    );
+    return json(200, { ok: true, paymentMethod: updated });
+  },
+);
+
+route(
+  "DELETE",
+  /^\/api\/admin\/payment-methods\/(\d+)$/,
+  "admin-auth",
+  async ({ deps, params }) => {
+    const id = Number(params[0]);
+    const current = Number.isInteger(id)
+      ? await deps.store.getPaymentMethodById(id)
+      : null;
+    if (!current) return fail(404, "Metode pembayaran tidak ditemukan.");
+    await deps.store.deletePaymentMethod(id);
+    await deps.store.logEvent(
+      "payment_method_deleted",
+      `Metode pembayaran ${current.name} dihapus`,
+    );
+    return json(200, { ok: true });
+  },
+);
+
 // ---------- Admin: settings, password, events ----------
 route("GET", /^\/api\/admin\/settings$/, "admin-auth", async ({ deps }) => {
   return json(200, { ok: true, settings: await adminSettings(deps) });
@@ -1945,6 +2521,56 @@ route(
       if (typeof val !== "string") return undefined;
       return val.length > max ? val.slice(0, max) : val;
     };
+    const freeExpiryValueRaw = Number(body.freeExpiryValue);
+    const freeExpiryValue =
+      Number.isFinite(freeExpiryValueRaw) && freeExpiryValueRaw >= 1
+        ? Math.trunc(freeExpiryValueRaw)
+        : undefined;
+    const freeExpiryUnitRaw =
+      typeof body.freeExpiryUnit === "string" ? body.freeExpiryUnit : "";
+    const freeExpiryUnit =
+      freeExpiryUnitRaw === "minutes" ||
+      freeExpiryUnitRaw === "hours" ||
+      freeExpiryUnitRaw === "days" ||
+      freeExpiryUnitRaw === "weeks" ||
+      freeExpiryUnitRaw === "months" ||
+      freeExpiryUnitRaw === "years"
+        ? freeExpiryUnitRaw
+        : undefined;
+    let vipPrices:
+      | {
+          currency: string;
+          prices: Partial<Record<ExpiryUnit, number>>;
+          lifetime: number;
+        }
+      | undefined;
+    if (body.vipPrices && typeof body.vipPrices === "object") {
+      const raw = body.vipPrices as Record<string, unknown>;
+      const rawPrices =
+        raw.prices && typeof raw.prices === "object"
+          ? (raw.prices as Record<string, unknown>)
+          : {};
+      const prices: Partial<Record<ExpiryUnit, number>> = {};
+      for (const unit of [
+        "minutes",
+        "hours",
+        "days",
+        "weeks",
+        "months",
+        "years",
+      ] as ExpiryUnit[]) {
+        const n = Number(rawPrices[unit]);
+        if (Number.isFinite(n) && n >= 0) prices[unit] = Math.trunc(n);
+      }
+      const lifetime = Number(raw.lifetime);
+      vipPrices = {
+        currency:
+          typeof raw.currency === "string" ? raw.currency.slice(0, 8) : "IDR",
+        prices,
+        lifetime:
+          Number.isFinite(lifetime) && lifetime >= 0 ? Math.trunc(lifetime) : 0,
+      };
+    }
     await deps.store.updatePublicSettings({
       siteTitle: pick("siteTitle", 80),
       siteDescription: pick("siteDescription", 400),
@@ -1956,6 +2582,17 @@ route(
         typeof body.registrationOpen === "boolean"
           ? body.registrationOpen
           : undefined,
+      freeEnabled:
+        typeof body.freeEnabled === "boolean" ? body.freeEnabled : undefined,
+      freeExpiryValue,
+      freeExpiryUnit,
+      vipPrices: vipPrices
+        ? {
+            currency: vipPrices.currency,
+            prices: vipPrices.prices as Record<ExpiryUnit, number>,
+            lifetime: vipPrices.lifetime,
+          }
+        : undefined,
     });
     await deps.store.logEvent(
       "admin_settings_updated",
@@ -2190,6 +2827,13 @@ export async function bootstrapStore(
     await store.logEvent(
       "seed_domains",
       `Domain awal ditambahkan: ${config.seedDomains.join(", ")}`,
+    );
+  }
+  if ((await store.listPaymentMethods(false)).length === 0) {
+    await store.addPaymentMethod(DEFAULT_QRIS_PAYMENT_METHOD);
+    await store.logEvent(
+      "seed_payment_method",
+      "Metode pembayaran QRIS default ditambahkan",
     );
   }
 }

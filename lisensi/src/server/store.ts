@@ -1,18 +1,27 @@
 import {
+  DEFAULT_FREE_EXPIRY_UNIT,
+  DEFAULT_FREE_EXPIRY_VALUE,
+  DEFAULT_VIP_LIFETIME_PRICE,
+  DEFAULT_VIP_PRICES,
   LICENSE_CODE_ALPHABET,
   isExpiredAt,
   isExpiryUnit,
+  isPaymentMethodType,
 } from "../shared/validation.js";
-import type { ExpiryUnit } from "../shared/validation.js";
+import type { ExpiryUnit, PaymentMethodType } from "../shared/validation.js";
 import type {
+  AccountInfo,
+  AccountStatus,
   AdminStats,
   DomainInfo,
   EventInfo,
   LicenseInfo,
   LicensePlan,
   LicenseStatus,
+  PaymentMethodInfo,
   PublicSettings,
   SubdomainMode,
+  VipPricing,
 } from "../shared/types.js";
 import type { Db } from "./db.js";
 
@@ -51,6 +60,16 @@ interface LicenseRow {
   dns_ns_id: string | null;
   dns_created_at: string | null;
   activated_at: string | null;
+  account_id: number | null;
+  account_username?: string | null;
+  payment_method_id: number | null;
+  payment_ref: string | null;
+  payment_submitted_at: string | null;
+  renew_value: number | null;
+  renew_unit: string | null;
+  renew_lifetime: number | null;
+  renew_amount: number | null;
+  renew_requested_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -61,6 +80,32 @@ interface EventRow {
   type: string;
   message: string;
   created_at: string;
+}
+
+interface AccountRow {
+  id: number;
+  username: string;
+  password_hash: string;
+  status: string;
+  notes: string;
+  created_at: string;
+  updated_at: string;
+  license_count?: number;
+  active_license_count?: number;
+}
+
+interface PaymentMethodRow {
+  id: number;
+  type: string;
+  name: string;
+  account_number: string;
+  account_name: string;
+  instructions: string;
+  image_url: string;
+  active: number;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface CreateLicenseInput {
@@ -80,6 +125,10 @@ export interface CreateLicenseInput {
   paid?: boolean;
   paidAt?: string | null;
   paidAmount?: number;
+  accountId?: number | null;
+  paymentMethodId?: number | null;
+  paymentRef?: string;
+  paymentSubmittedAt?: string | null;
 }
 
 export interface UpdateLicensePatch {
@@ -105,12 +154,44 @@ export interface UpdateLicensePatch {
   dnsCreatedAt?: string | null;
   activatedAt?: string | null;
   code?: string;
+  accountId?: number | null;
+  paymentMethodId?: number | null;
+  paymentRef?: string;
+  paymentSubmittedAt?: string | null;
+  renewValue?: number | null;
+  renewUnit?: ExpiryUnit | null;
+  renewLifetime?: boolean;
+  renewAmount?: number;
+  renewRequestedAt?: string | null;
+  clearRenewal?: boolean;
+}
+
+export interface CreatePaymentMethodInput {
+  type: PaymentMethodType;
+  name: string;
+  accountNumber?: string;
+  accountName?: string;
+  instructions?: string;
+  imageUrl?: string;
+  active?: boolean;
+  sortOrder?: number;
+}
+
+export interface UpdatePaymentMethodPatch {
+  type?: PaymentMethodType;
+  name?: string;
+  accountNumber?: string;
+  accountName?: string;
+  instructions?: string;
+  imageUrl?: string;
+  active?: boolean;
+  sortOrder?: number;
 }
 
 const SETTING_DEFAULTS: Record<string, string> = {
   site_title: "Derista License",
   site_description:
-    "Buat kode lisensi untuk subdomain dan NS SlowDNS. Masukkan kode lisensi di setup autoscript-vip; subdomain, masa aktif, dan izin IP diatur dari lisensi ini.",
+    "Buat kode lisensi untuk autoscript-vip. Masukkan kode lisensi di setup autoscript-vip; subdomain, masa aktif, dan izin IP diatur dari lisensi ini.",
   contact_whatsapp: "",
   contact_telegram: "",
   contact_note: "Hubungi admin jika mengalami kendala saat instalasi.",
@@ -126,8 +207,39 @@ const SETTING_FIELDS: [string, keyof PublicSettings][] = [
   ["announcement", "announcement"],
 ];
 
+const EXPIRY_UNITS: readonly ExpiryUnit[] = [
+  "minutes",
+  "hours",
+  "days",
+  "weeks",
+  "months",
+  "years",
+];
+
+export const DEFAULT_QRIS_PAYMENT_METHOD: CreatePaymentMethodInput = {
+  type: "qris",
+  name: "QRIS",
+  accountNumber: "ID1022209759946",
+  accountName: "DENDI ID CELL, KASOKANDEL",
+  instructions:
+    "Scan QRIS dengan aplikasi e-wallet atau mobile banking apa pun (GoPay, OVO, DANA, ShopeePay, BCA, Mandiri, BNI, BRI, dll), lalu kirim bukti pembayaran.",
+  imageUrl: "/payment/qris.png",
+  active: true,
+  sortOrder: 1,
+};
+
 function nowIso(): string {
   return new Date().toISOString();
+}
+
+function parseNonNegativeInt(
+  value: string | undefined,
+  fallback: number,
+): number {
+  if (value === undefined || value.trim() === "") return fallback;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) return fallback;
+  return Math.trunc(n);
 }
 
 function mapDomain(row: DomainRow): DomainInfo {
@@ -147,6 +259,19 @@ function mapDomain(row: DomainRow): DomainInfo {
 }
 
 function mapLicense(row: LicenseRow): LicenseInfo {
+  const renewal =
+    row.renew_requested_at && (row.renew_lifetime || row.renew_value)
+      ? {
+          value:
+            row.renew_value === null || row.renew_value === undefined
+              ? null
+              : Number(row.renew_value),
+          unit: isExpiryUnit(row.renew_unit) ? row.renew_unit : null,
+          lifetime: Boolean(row.renew_lifetime),
+          amount: Number(row.renew_amount ?? 0),
+          requestedAt: row.renew_requested_at,
+        }
+      : null;
   return {
     id: Number(row.id),
     code: row.code,
@@ -175,6 +300,18 @@ function mapLicense(row: LicenseRow): LicenseInfo {
     dnsNsId: row.dns_ns_id,
     dnsCreatedAt: row.dns_created_at,
     activatedAt: row.activated_at,
+    accountId:
+      row.account_id === null || row.account_id === undefined
+        ? null
+        : Number(row.account_id),
+    accountUsername: row.account_username ?? null,
+    paymentMethodId:
+      row.payment_method_id === null || row.payment_method_id === undefined
+        ? null
+        : Number(row.payment_method_id),
+    paymentRef: row.payment_ref ?? "",
+    paymentSubmittedAt: row.payment_submitted_at ?? null,
+    renewal,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -187,6 +324,38 @@ function mapEvent(row: EventRow): EventInfo {
     type: row.type,
     message: row.message,
     createdAt: row.created_at,
+  };
+}
+
+function mapAccount(row: AccountRow): AccountInfo {
+  const account: AccountInfo = {
+    id: Number(row.id),
+    username: row.username,
+    status: row.status === "suspended" ? "suspended" : "active",
+    notes: row.notes ?? "",
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+  if (row.license_count !== undefined)
+    account.licenseCount = Number(row.license_count);
+  if (row.active_license_count !== undefined)
+    account.activeLicenseCount = Number(row.active_license_count);
+  return account;
+}
+
+function mapPaymentMethod(row: PaymentMethodRow): PaymentMethodInfo {
+  return {
+    id: Number(row.id),
+    type: isPaymentMethodType(row.type) ? row.type : "bank",
+    name: row.name,
+    accountNumber: row.account_number ?? "",
+    accountName: row.account_name ?? "",
+    instructions: row.instructions ?? "",
+    imageUrl: row.image_url ?? "",
+    active: Boolean(row.active),
+    sortOrder: Number(row.sort_order ?? 0),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
   };
 }
 
@@ -230,6 +399,22 @@ export class Store {
       .bind()
       .all<{ key: string; value: string }>();
     const map = new Map(row.map((r) => [r.key, r.value]));
+    const freeUnitRaw = map.get("free_expiry_unit");
+    const prices = { ...DEFAULT_VIP_PRICES };
+    for (const unit of EXPIRY_UNITS) {
+      prices[unit] = parseNonNegativeInt(
+        map.get(`vip_price_${unit}`),
+        DEFAULT_VIP_PRICES[unit],
+      );
+    }
+    const vipPrices: VipPricing = {
+      currency: map.get("currency") ?? "IDR",
+      prices,
+      lifetime: parseNonNegativeInt(
+        map.get("vip_lifetime_price"),
+        DEFAULT_VIP_LIFETIME_PRICE,
+      ),
+    };
     const result: PublicSettings = {
       siteTitle: "",
       siteDescription: "",
@@ -238,6 +423,18 @@ export class Store {
       contactNote: "",
       announcement: "",
       registrationOpen: (map.get("registration_open") ?? "1") === "1",
+      freeEnabled: (map.get("free_enabled") ?? "1") === "1",
+      freeExpiryValue: Math.max(
+        1,
+        parseNonNegativeInt(
+          map.get("free_expiry_value"),
+          DEFAULT_FREE_EXPIRY_VALUE,
+        ),
+      ),
+      freeExpiryUnit: isExpiryUnit(freeUnitRaw)
+        ? freeUnitRaw
+        : DEFAULT_FREE_EXPIRY_UNIT,
+      vipPrices,
     };
     for (const [key, field] of SETTING_FIELDS) {
       const value = map.get(key) ?? SETTING_DEFAULTS[key] ?? "";
@@ -259,6 +456,266 @@ export class Store {
         input.registrationOpen ? "1" : "0",
       );
     }
+    if (typeof input.freeEnabled === "boolean") {
+      await this.setSetting("free_enabled", input.freeEnabled ? "1" : "0");
+    }
+    if (typeof input.freeExpiryValue === "number") {
+      await this.setSetting(
+        "free_expiry_value",
+        String(Math.max(1, Math.trunc(input.freeExpiryValue))),
+      );
+    }
+    if (input.freeExpiryUnit && isExpiryUnit(input.freeExpiryUnit)) {
+      await this.setSetting("free_expiry_unit", input.freeExpiryUnit);
+    }
+    if (input.vipPrices) {
+      await this.setSetting(
+        "currency",
+        (input.vipPrices.currency ?? "IDR").trim() || "IDR",
+      );
+      for (const unit of EXPIRY_UNITS) {
+        const price = input.vipPrices.prices?.[unit];
+        if (typeof price === "number" && Number.isFinite(price)) {
+          await this.setSetting(
+            `vip_price_${unit}`,
+            String(Math.max(0, Math.trunc(price))),
+          );
+        }
+      }
+      if (
+        typeof input.vipPrices.lifetime === "number" &&
+        Number.isFinite(input.vipPrices.lifetime)
+      ) {
+        await this.setSetting(
+          "vip_lifetime_price",
+          String(Math.max(0, Math.trunc(input.vipPrices.lifetime))),
+        );
+      }
+    }
+  }
+
+  // ---------- Accounts ----------
+  async listAccounts(q?: string): Promise<AccountInfo[]> {
+    const params: string[] = [];
+    let where = "";
+    if (q && q.trim()) {
+      where = "WHERE lower(a.username) LIKE ? OR lower(a.notes) LIKE ?";
+      const like = `%${q.trim().toLowerCase()}%`;
+      params.push(like, like);
+    }
+    const rows = await this.db
+      .prepare(
+        `SELECT a.*,
+          (SELECT COUNT(*) FROM licenses l WHERE l.account_id = a.id) AS license_count,
+          (SELECT COUNT(*) FROM licenses l WHERE l.account_id = a.id AND l.status = 'active') AS active_license_count
+         FROM accounts a ${where} ORDER BY a.created_at DESC, a.id DESC`,
+      )
+      .bind(...params)
+      .all<AccountRow>();
+    return rows.map(mapAccount);
+  }
+
+  async getAccountById(id: number): Promise<AccountInfo | null> {
+    const r = await this.db
+      .prepare("SELECT * FROM accounts WHERE id = ?")
+      .bind(id)
+      .first<AccountRow>();
+    return r ? mapAccount(r) : null;
+  }
+
+  async getAccountByUsername(username: string): Promise<AccountInfo | null> {
+    const r = await this.db
+      .prepare("SELECT * FROM accounts WHERE username = ?")
+      .bind(username.toLowerCase())
+      .first<AccountRow>();
+    return r ? mapAccount(r) : null;
+  }
+
+  async getAccountPasswordHash(id: number): Promise<string | null> {
+    const r = await this.db
+      .prepare("SELECT password_hash FROM accounts WHERE id = ?")
+      .bind(id)
+      .first<{ password_hash: string }>();
+    return r ? r.password_hash : null;
+  }
+
+  async getAccountPasswordHashByUsername(
+    username: string,
+  ): Promise<{
+    id: number;
+    passwordHash: string;
+    status: AccountStatus;
+  } | null> {
+    const r = await this.db
+      .prepare(
+        "SELECT id, password_hash, status FROM accounts WHERE username = ?",
+      )
+      .bind(username.toLowerCase())
+      .first<{ id: number; password_hash: string; status: string }>();
+    if (!r) return null;
+    return {
+      id: Number(r.id),
+      passwordHash: r.password_hash,
+      status: r.status === "suspended" ? "suspended" : "active",
+    };
+  }
+
+  async createAccount(input: {
+    username: string;
+    passwordHash: string;
+    notes?: string;
+  }): Promise<AccountInfo | null> {
+    const ts = nowIso();
+    try {
+      const res = await this.db
+        .prepare(
+          "INSERT INTO accounts (username, password_hash, status, notes, created_at, updated_at) VALUES (?, ?, 'active', ?, ?, ?)",
+        )
+        .bind(
+          input.username.toLowerCase(),
+          input.passwordHash,
+          input.notes ?? "",
+          ts,
+          ts,
+        )
+        .run();
+      return this.getAccountById(res.lastRowId);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (/UNIQUE constraint/i.test(message)) return null;
+      throw err;
+    }
+  }
+
+  async updateAccount(
+    id: number,
+    patch: {
+      status?: AccountStatus;
+      notes?: string;
+      passwordHash?: string;
+    },
+  ): Promise<AccountInfo | null> {
+    const current = await this.getAccountById(id);
+    if (!current) return null;
+    const passwordHash =
+      patch.passwordHash ?? (await this.getAccountPasswordHash(id)) ?? "";
+    await this.db
+      .prepare(
+        "UPDATE accounts SET status = ?, notes = ?, password_hash = ?, updated_at = ? WHERE id = ?",
+      )
+      .bind(
+        patch.status ?? current.status,
+        patch.notes ?? current.notes,
+        passwordHash,
+        nowIso(),
+        id,
+      )
+      .run();
+    return this.getAccountById(id);
+  }
+
+  async deleteAccount(id: number): Promise<void> {
+    await this.db
+      .prepare("UPDATE licenses SET account_id = NULL WHERE account_id = ?")
+      .bind(id)
+      .run();
+    await this.db.prepare("DELETE FROM accounts WHERE id = ?").bind(id).run();
+  }
+
+  async listLicensesByAccount(accountId: number): Promise<LicenseInfo[]> {
+    const rows = await this.db
+      .prepare(
+        `SELECT l.*, a.username AS account_username FROM licenses l
+         LEFT JOIN accounts a ON a.id = l.account_id
+         WHERE l.account_id = ? ORDER BY l.created_at DESC, l.id DESC`,
+      )
+      .bind(accountId)
+      .all<LicenseRow>();
+    return rows.map(mapLicense);
+  }
+
+  // ---------- Payment methods ----------
+  async listPaymentMethods(activeOnly = false): Promise<PaymentMethodInfo[]> {
+    const sql = activeOnly
+      ? "SELECT * FROM payment_methods WHERE active = 1 ORDER BY sort_order ASC, id ASC"
+      : "SELECT * FROM payment_methods ORDER BY sort_order ASC, id ASC";
+    const rows = await this.db.prepare(sql).bind().all<PaymentMethodRow>();
+    return rows.map(mapPaymentMethod);
+  }
+
+  async getPaymentMethodById(id: number): Promise<PaymentMethodInfo | null> {
+    const r = await this.db
+      .prepare("SELECT * FROM payment_methods WHERE id = ?")
+      .bind(id)
+      .first<PaymentMethodRow>();
+    return r ? mapPaymentMethod(r) : null;
+  }
+
+  async addPaymentMethod(
+    input: CreatePaymentMethodInput,
+  ): Promise<PaymentMethodInfo> {
+    const ts = nowIso();
+    const res = await this.db
+      .prepare(
+        `INSERT INTO payment_methods (type, name, account_number, account_name, instructions, image_url, active, sort_order, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        input.type,
+        input.name,
+        input.accountNumber ?? "",
+        input.accountName ?? "",
+        input.instructions ?? "",
+        input.imageUrl ?? "",
+        input.active === false ? 0 : 1,
+        input.sortOrder ?? 0,
+        ts,
+        ts,
+      )
+      .run();
+    const created = await this.getPaymentMethodById(res.lastRowId);
+    if (!created) throw new Error("Gagal menambahkan metode pembayaran.");
+    return created;
+  }
+
+  async updatePaymentMethod(
+    id: number,
+    patch: UpdatePaymentMethodPatch,
+  ): Promise<PaymentMethodInfo | null> {
+    const current = await this.getPaymentMethodById(id);
+    if (!current) return null;
+    await this.db
+      .prepare(
+        `UPDATE payment_methods SET type = ?, name = ?, account_number = ?, account_name = ?, instructions = ?,
+         image_url = ?, active = ?, sort_order = ?, updated_at = ? WHERE id = ?`,
+      )
+      .bind(
+        patch.type ?? current.type,
+        patch.name ?? current.name,
+        patch.accountNumber ?? current.accountNumber,
+        patch.accountName ?? current.accountName,
+        patch.instructions ?? current.instructions,
+        patch.imageUrl ?? current.imageUrl,
+        (patch.active ?? current.active) ? 1 : 0,
+        patch.sortOrder ?? current.sortOrder,
+        nowIso(),
+        id,
+      )
+      .run();
+    return this.getPaymentMethodById(id);
+  }
+
+  async deletePaymentMethod(id: number): Promise<void> {
+    await this.db
+      .prepare(
+        "UPDATE licenses SET payment_method_id = NULL WHERE payment_method_id = ?",
+      )
+      .bind(id)
+      .run();
+    await this.db
+      .prepare("DELETE FROM payment_methods WHERE id = ?")
+      .bind(id)
+      .run();
   }
 
   // ---------- Domains ----------
@@ -366,25 +823,27 @@ export class Store {
     const clauses: string[] = [];
     const params: string[] = [];
     if (filter.status && LICENSE_STATUSES.includes(filter.status)) {
-      clauses.push("status = ?");
+      clauses.push("l.status = ?");
       params.push(filter.status);
     }
     if (filter.domain && filter.domain.trim()) {
-      clauses.push("domain = ?");
+      clauses.push("l.domain = ?");
       params.push(filter.domain.trim().toLowerCase());
     }
     if (filter.q && filter.q.trim()) {
       const like = `%${filter.q.trim().toLowerCase()}%`;
       clauses.push(
-        "(lower(code) LIKE ? OR lower(ip) LIKE ? OR lower(fqdn) LIKE ? OR lower(ns_fqdn) LIKE ? OR lower(notes) LIKE ? OR lower(client_name) LIKE ?)",
+        "(lower(l.code) LIKE ? OR lower(l.ip) LIKE ? OR lower(l.fqdn) LIKE ? OR lower(l.ns_fqdn) LIKE ? OR lower(l.notes) LIKE ? OR lower(l.client_name) LIKE ? OR lower(a.username) LIKE ?)",
       );
-      params.push(like, like, like, like, like, like);
+      params.push(like, like, like, like, like, like, like);
     }
     const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
     const limit = Math.min(Math.max(1, Math.floor(filter.limit ?? 500)), 5000);
     const rows = await this.db
       .prepare(
-        `SELECT * FROM licenses ${where} ORDER BY created_at DESC, id DESC LIMIT ${limit}`,
+        `SELECT l.*, a.username AS account_username FROM licenses l
+         LEFT JOIN accounts a ON a.id = l.account_id
+         ${where} ORDER BY l.created_at DESC, l.id DESC LIMIT ${limit}`,
       )
       .bind(...params)
       .all<LicenseRow>();
@@ -393,7 +852,10 @@ export class Store {
 
   async getLicenseById(id: number): Promise<LicenseInfo | null> {
     const r = await this.db
-      .prepare("SELECT * FROM licenses WHERE id = ?")
+      .prepare(
+        `SELECT l.*, a.username AS account_username FROM licenses l
+         LEFT JOIN accounts a ON a.id = l.account_id WHERE l.id = ?`,
+      )
       .bind(id)
       .first<LicenseRow>();
     return r ? mapLicense(r) : null;
@@ -401,7 +863,10 @@ export class Store {
 
   async getLicenseByCode(code: string): Promise<LicenseInfo | null> {
     const r = await this.db
-      .prepare("SELECT * FROM licenses WHERE code = ?")
+      .prepare(
+        `SELECT l.*, a.username AS account_username FROM licenses l
+         LEFT JOIN accounts a ON a.id = l.account_id WHERE l.code = ?`,
+      )
       .bind(code)
       .first<LicenseRow>();
     return r ? mapLicense(r) : null;
@@ -409,7 +874,10 @@ export class Store {
 
   async getLicenseByIp(ip: string): Promise<LicenseInfo | null> {
     const r = await this.db
-      .prepare("SELECT * FROM licenses WHERE ip = ?")
+      .prepare(
+        `SELECT l.*, a.username AS account_username FROM licenses l
+         LEFT JOIN accounts a ON a.id = l.account_id WHERE l.ip = ?`,
+      )
       .bind(ip)
       .first<LicenseRow>();
     return r ? mapLicense(r) : null;
@@ -417,7 +885,10 @@ export class Store {
 
   async getLicenseByFqdn(fqdn: string): Promise<LicenseInfo | null> {
     const r = await this.db
-      .prepare("SELECT * FROM licenses WHERE fqdn = ?")
+      .prepare(
+        `SELECT l.*, a.username AS account_username FROM licenses l
+         LEFT JOIN accounts a ON a.id = l.account_id WHERE l.fqdn = ?`,
+      )
       .bind(fqdn.toLowerCase())
       .first<LicenseRow>();
     return r ? mapLicense(r) : null;
@@ -425,7 +896,10 @@ export class Store {
 
   async getLicenseByNsFqdn(nsFqdn: string): Promise<LicenseInfo | null> {
     const r = await this.db
-      .prepare("SELECT * FROM licenses WHERE ns_fqdn = ?")
+      .prepare(
+        `SELECT l.*, a.username AS account_username FROM licenses l
+         LEFT JOIN accounts a ON a.id = l.account_id WHERE l.ns_fqdn = ?`,
+      )
       .bind(nsFqdn.toLowerCase())
       .first<LicenseRow>();
     return r ? mapLicense(r) : null;
@@ -454,8 +928,9 @@ export class Store {
           .prepare(
             `INSERT INTO licenses (code, ip, domain, subdomain, fqdn, ns_fqdn, status, notes, client_name, plan,
                subdomain_mode, lifetime, expires_at, expiry_value, expiry_unit, paid, paid_at, paid_amount,
+               account_id, payment_method_id, payment_ref, payment_submitted_at,
                created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, 'issued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             VALUES (?, ?, ?, ?, ?, ?, 'issued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .bind(
             code,
@@ -475,6 +950,10 @@ export class Store {
             input.paid ? 1 : 0,
             input.paidAt ?? null,
             input.paidAmount ?? 0,
+            input.accountId ?? null,
+            input.paymentMethodId ?? null,
+            input.paymentRef ?? "",
+            input.paymentSubmittedAt ?? null,
             ts,
             ts,
           )
@@ -496,12 +975,15 @@ export class Store {
   ): Promise<LicenseInfo | null> {
     const current = await this.getLicenseById(id);
     if (!current) return null;
+    const clearRenewal = patch.clearRenewal === true;
     await this.db
       .prepare(
         `UPDATE licenses SET code = ?, ip = ?, domain = ?, subdomain = ?, fqdn = ?, ns_fqdn = ?, status = ?,
          notes = ?, client_name = ?, plan = ?, subdomain_mode = ?, lifetime = ?, expires_at = ?, expiry_value = ?,
          expiry_unit = ?, paid = ?, paid_at = ?, paid_amount = ?, dns_a_id = ?, dns_ns_id = ?, dns_created_at = ?,
-         activated_at = ?, updated_at = ? WHERE id = ?`,
+         activated_at = ?, account_id = ?, payment_method_id = ?, payment_ref = ?, payment_submitted_at = ?,
+         renew_value = ?, renew_unit = ?, renew_lifetime = ?, renew_amount = ?, renew_requested_at = ?,
+         updated_at = ? WHERE id = ?`,
       )
       .bind(
         patch.code ?? current.code,
@@ -538,6 +1020,43 @@ export class Store {
         patch.activatedAt !== undefined
           ? patch.activatedAt
           : current.activatedAt,
+        patch.accountId !== undefined ? patch.accountId : current.accountId,
+        patch.paymentMethodId !== undefined
+          ? patch.paymentMethodId
+          : current.paymentMethodId,
+        patch.paymentRef !== undefined ? patch.paymentRef : current.paymentRef,
+        patch.paymentSubmittedAt !== undefined
+          ? patch.paymentSubmittedAt
+          : current.paymentSubmittedAt,
+        clearRenewal
+          ? null
+          : patch.renewValue !== undefined
+            ? patch.renewValue
+            : (current.renewal?.value ?? null),
+        clearRenewal
+          ? null
+          : patch.renewUnit !== undefined
+            ? patch.renewUnit
+            : (current.renewal?.unit ?? null),
+        clearRenewal
+          ? 0
+          : patch.renewLifetime !== undefined
+            ? patch.renewLifetime
+              ? 1
+              : 0
+            : current.renewal?.lifetime
+              ? 1
+              : 0,
+        clearRenewal
+          ? 0
+          : patch.renewAmount !== undefined
+            ? patch.renewAmount
+            : (current.renewal?.amount ?? 0),
+        clearRenewal
+          ? null
+          : patch.renewRequestedAt !== undefined
+            ? patch.renewRequestedAt
+            : (current.renewal?.requestedAt ?? null),
         nowIso(),
         id,
       )
@@ -664,6 +1183,10 @@ export class Store {
       )
       .bind()
       .first<{ total: number; active: number | null }>();
+    const accountCount = await this.db
+      .prepare("SELECT COUNT(*) AS total FROM accounts")
+      .bind()
+      .first<{ total: number }>();
     const events = await this.listEvents(8);
     const total = Number(counts?.total ?? 0);
     const dnsComplete = Number(counts?.dns_complete ?? 0);
@@ -683,6 +1206,7 @@ export class Store {
       domainsActive: Number(domainCount?.active ?? 0),
       licenses7d: Number(counts?.licenses_7d ?? 0),
       active7d: Number(counts?.active_7d ?? 0),
+      accounts: Number(accountCount?.total ?? 0),
       byDomain: domainRows.map((r) => ({
         name: r.name,
         active: Boolean(r.active),

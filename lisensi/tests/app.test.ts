@@ -154,6 +154,19 @@ async function loginAdmin(h: ReturnType<typeof makeHarness>): Promise<string> {
   return res.cookie!;
 }
 
+async function registerAccount(
+  h: ReturnType<typeof makeHarness>,
+  username: string,
+  password = "rahasia-user-123",
+): Promise<string> {
+  const res = await h.req("POST", "/api/public/account/register", {
+    body: { username, password },
+  });
+  assert.equal(res.status, 201);
+  assert.ok(res.cookie, "cookie akun harus ada");
+  return res.cookie!;
+}
+
 describe("validasi bersama", () => {
   it("membentuk FQDN dan NS SlowDNS ns-<subdomain>", () => {
     assert.equal(fqdnFor("sg", "own.web.id"), "sg.own.web.id");
@@ -395,7 +408,9 @@ describe("alur lisensi publik + aktivasi setup", () => {
   });
 
   it("VIP domain admin: belum bayar ditolak, verifikasi admin lalu DNS dibuat saat aktivasi", async () => {
+    const accountCookie = await registerAccount(h, "vipmanaged");
     const created = await h.req("POST", "/api/public/licenses", {
+      cookie: accountCookie,
       body: {
         ip: "203.0.113.12",
         clientName: "VIP User",
@@ -1123,7 +1138,9 @@ describe("izin lisensi VIP: login, verifikasi, perpanjang", () => {
   });
 
   it("membuat VIP durasi (belum bayar) lalu verifikasi admin mengaktifkan masa aktif", async () => {
+    const accountCookie = await registerAccount(h, "vipuser60");
     const created = await h.req("POST", "/api/public/licenses", {
+      cookie: accountCookie,
       body: {
         ip: "203.0.113.60",
         clientName: "VIP User",
@@ -1224,7 +1241,9 @@ describe("izin lisensi VIP: login, verifikasi, perpanjang", () => {
   });
 
   it("edit admin tidak mereset masa aktif bila durasi tidak diubah", async () => {
+    const accountCookie = await registerAccount(h, "durasi");
     const created = await h.req("POST", "/api/public/licenses", {
+      cookie: accountCookie,
       body: {
         ip: "203.0.113.61",
         clientName: "durasi",
@@ -1326,7 +1345,9 @@ describe("izin lisensi VIP: login, verifikasi, perpanjang", () => {
   });
 
   it("VIP Lifetime: verifikasi admin tidak mengisi tanggal kedaluwarsa", async () => {
+    const accountCookie = await registerAccount(h, "seumurhidup");
     const created = await h.req("POST", "/api/public/licenses", {
+      cookie: accountCookie,
       body: {
         ip: "203.0.113.63",
         clientName: "seumurhidup",
@@ -1372,6 +1393,391 @@ describe("migrasi hash admin lama", () => {
       assert.equal(login.status, 200);
       const stored = await h.store.getSetting("admin_password_hash");
       assert.ok(stored && stored.startsWith("pbkdf2$"));
+    } finally {
+      await h.stop();
+    }
+  });
+});
+
+describe("akun user, pembayaran, dan default gratis", () => {
+  it("gratis tetap bisa dibuat tanpa login, VIP tanpa login ditolak", async () => {
+    const h = makeHarness();
+    await h.start();
+    try {
+      const free = await h.req("POST", "/api/public/licenses", {
+        body: {
+          ip: "203.0.113.70",
+          clientName: "Gratis Tanpa Login",
+          plan: "free",
+          method: "custom",
+          fqdn: "gratisan70.own.web.id",
+          nsFqdn: "ns-gratisan70.own.web.id",
+        },
+      });
+      assert.equal(free.status, 201);
+      assert.equal(
+        free.json.license && (free.json.license as PublicLicenseResult).plan,
+        "free",
+      );
+
+      const vip = await h.req("POST", "/api/public/licenses", {
+        body: {
+          ip: "203.0.113.71",
+          clientName: "vipguest",
+          plan: "vip",
+          method: "managed",
+          domain: "own.web.id",
+          subdomain: "vipguest",
+          expiry: { kind: "duration", value: 30, unit: "days" },
+        },
+      });
+      assert.equal(vip.status, 401);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it("daftar akun langsung aktif, login, me, ganti password, logout", async () => {
+    const h = makeHarness();
+    await h.start();
+    try {
+      const reg = await h.req("POST", "/api/public/account/register", {
+        body: { username: "Dendi Kusnandi 88", password: "password-kuat-1" },
+      });
+      assert.equal(reg.status, 201);
+      const account = reg.json.account as { username: string; status: string };
+      assert.equal(account.username, "dendikusnandi88");
+      assert.equal(account.status, "active");
+      const cookie = reg.cookie!;
+
+      const dup = await h.req("POST", "/api/public/account/register", {
+        body: { username: "dendikusnandi88", password: "password-kuat-1" },
+      });
+      assert.equal(dup.status, 409);
+
+      const me = await h.req("GET", "/api/public/account/me", { cookie });
+      assert.equal(me.status, 200);
+      assert.equal(
+        (me.json.account as { username: string }).username,
+        "dendikusnandi88",
+      );
+
+      const badLogin = await h.req("POST", "/api/public/account/login", {
+        body: { username: "dendikusnandi88", password: "salah-password" },
+      });
+      assert.equal(badLogin.status, 401);
+
+      const login = await h.req("POST", "/api/public/account/login", {
+        body: { username: "dendikusnandi88", password: "password-kuat-1" },
+      });
+      assert.equal(login.status, 200);
+      assert.ok(login.cookie);
+
+      const changed = await h.req("PUT", "/api/public/account/password", {
+        cookie,
+        body: { current: "password-kuat-1", next: "password-baru-2" },
+      });
+      assert.equal(changed.status, 200);
+      const oldPass = await h.req("POST", "/api/public/account/login", {
+        body: { username: "dendikusnandi88", password: "password-kuat-1" },
+      });
+      assert.equal(oldPass.status, 401);
+      const newPass = await h.req("POST", "/api/public/account/login", {
+        body: { username: "dendikusnandi88", password: "password-baru-2" },
+      });
+      assert.equal(newPass.status, 200);
+
+      const logout = await h.req("POST", "/api/public/account/logout", {
+        cookie,
+      });
+      assert.equal(logout.status, 200);
+      const afterLogout = await h.req("GET", "/api/public/account/me", {
+        cookie,
+      });
+      assert.equal(afterLogout.status, 200);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it("VIP terhubung ke akun: kirim pembayaran, admin verifikasi, lalu ajukan perpanjangan", async () => {
+    const h = makeHarness();
+    await h.start();
+    try {
+      const cookie = await registerAccount(h, "pelangganvip");
+      const adminCookie = await loginAdmin(h);
+      const meta = await h.req("GET", "/api/meta", { cookie });
+      assert.equal(meta.status, 200);
+      const methods = meta.json.paymentMethods as PaymentMethodInfo[];
+      assert.equal(methods.length, 1);
+      assert.equal(methods[0]!.type, "qris");
+      assert.equal(methods[0]!.imageUrl, "/payment/qris.png");
+      assert.equal(methods[0]!.accountName, "DENDI ID CELL, KASOKANDEL");
+
+      const created = await h.req("POST", "/api/public/licenses", {
+        cookie,
+        body: {
+          ip: "203.0.113.80",
+          clientName: "pelangganvip",
+          plan: "vip",
+          method: "managed",
+          domain: "own.web.id",
+          subdomain: "pelangganvip",
+          expiry: { kind: "duration", value: 30, unit: "days" },
+        },
+      });
+      assert.equal(created.status, 201);
+      const lic = created.json.license as PublicLicenseResult;
+      assert.equal(lic.paid, false);
+      const row = (await h.store.getLicenseByIp("203.0.113.80"))!;
+      assert.ok(row.accountId, "lisensi harus terhubung ke akun");
+      assert.equal(row.paidAmount, 30 * 5000);
+
+      const submitted = await h.req(
+        "POST",
+        `/api/public/account/licenses/${row.id}/payment`,
+        {
+          cookie,
+          body: {
+            paymentMethodId: methods[0]!.id,
+            paymentRef: "DANA 0812xxxx a.n pelanggan",
+          },
+        },
+      );
+      assert.equal(submitted.status, 200);
+      const submittedLic = submitted.json.license as LicenseInfo;
+      assert.equal(submittedLic.paymentMethodId, methods[0]!.id);
+      assert.ok(submittedLic.paymentSubmittedAt);
+
+      const approved = await h.req(
+        "POST",
+        `/api/admin/licenses/${row.id}/approve`,
+        {
+          host: "admins.test",
+          cookie: adminCookie,
+          body: { paidAmount: 150000 },
+        },
+      );
+      assert.equal(approved.status, 200);
+      const activeLic = approved.json.license as LicenseInfo;
+      assert.equal(activeLic.paid, true);
+      assert.equal(activeLic.paidAmount, 150000);
+
+      const renew = await h.req(
+        "POST",
+        `/api/public/account/licenses/${row.id}/payment`,
+        {
+          cookie,
+          body: {
+            paymentMethodId: methods[0]!.id,
+            paymentRef: "QRIS 31 Des",
+            expiry: { kind: "duration", value: 7, unit: "days" },
+          },
+        },
+      );
+      assert.equal(renew.status, 200);
+      const renewLic = renew.json.license as LicenseInfo;
+      assert.ok(renewLic.renewal);
+      assert.equal(renewLic.renewal!.value, 7);
+      assert.equal(renewLic.renewal!.amount, 7 * 5000);
+
+      const before = Date.parse(renewLic.expiresAt!);
+      const extended = await h.req(
+        "POST",
+        `/api/admin/licenses/${row.id}/extend`,
+        {
+          host: "admins.test",
+          cookie: adminCookie,
+          body: { expiry: { kind: "duration", value: 7, unit: "days" } },
+        },
+      );
+      assert.equal(extended.status, 200);
+      const extendedLic = extended.json.license as LicenseInfo;
+      assert.equal(extendedLic.renewal, null);
+      assert.equal(Date.parse(extendedLic.expiresAt!), before + 7 * 86400000);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it("admin kelola akun, metode pembayaran, dan default gratis", async () => {
+    const h = makeHarness();
+    await h.start();
+    try {
+      const adminCookie = await loginAdmin(h);
+
+      const createdAccount = await h.req("POST", "/api/admin/accounts", {
+        host: "admins.test",
+        cookie: adminCookie,
+        body: {
+          username: "klienadmin",
+          password: "password-klien-1",
+          notes: "VIP",
+        },
+      });
+      assert.equal(createdAccount.status, 201);
+      const account = createdAccount.json.account as {
+        id: number;
+        username: string;
+      };
+      assert.equal(account.username, "klienadmin");
+
+      const suspend = await h.req("PUT", `/api/admin/accounts/${account.id}`, {
+        host: "admins.test",
+        cookie: adminCookie,
+        body: { status: "suspended" },
+      });
+      assert.equal(suspend.status, 200);
+      const blockedLogin = await h.req("POST", "/api/public/account/login", {
+        body: { username: "klienadmin", password: "password-klien-1" },
+      });
+      assert.equal(blockedLogin.status, 403);
+
+      const list = await h.req("GET", "/api/admin/accounts", {
+        host: "admins.test",
+        cookie: adminCookie,
+      });
+      assert.equal(list.status, 200);
+      assert.equal((list.json.accounts as unknown[]).length, 1);
+
+      const addBank = await h.req("POST", "/api/admin/payment-methods", {
+        host: "admins.test",
+        cookie: adminCookie,
+        body: {
+          type: "bank",
+          name: "BCA",
+          accountNumber: "1234567890",
+          accountName: "Dendi",
+          active: true,
+        },
+      });
+      assert.equal(addBank.status, 201);
+      const bank = addBank.json.paymentMethod as PaymentMethodInfo;
+      assert.equal(bank.type, "bank");
+
+      const addWallet = await h.req("POST", "/api/admin/payment-methods", {
+        host: "admins.test",
+        cookie: adminCookie,
+        body: { type: "ewallet", name: "DANA", accountNumber: "08123456789" },
+      });
+      assert.equal(addWallet.status, 201);
+
+      const badType = await h.req("POST", "/api/admin/payment-methods", {
+        host: "admins.test",
+        cookie: adminCookie,
+        body: { type: "crypto", name: "BTC" },
+      });
+      assert.equal(badType.status, 400);
+
+      const updateBank = await h.req(
+        "PUT",
+        `/api/admin/payment-methods/${bank.id}`,
+        {
+          host: "admins.test",
+          cookie: adminCookie,
+          body: {
+            active: false,
+            instructions: "Transfer tepat sesuai nominal",
+          },
+        },
+      );
+      assert.equal(updateBank.status, 200);
+      assert.equal(
+        (updateBank.json.paymentMethod as PaymentMethodInfo).active,
+        false,
+      );
+
+      const publicMethods = await h.req("GET", "/api/public/payment-methods");
+      const visible = publicMethods.json.paymentMethods as PaymentMethodInfo[];
+      assert.equal(
+        visible.some((m) => m.type === "bank"),
+        false,
+      );
+      assert.equal(
+        visible.some((m) => m.type === "ewallet"),
+        true,
+      );
+
+      const settings = await h.req("PUT", "/api/admin/settings", {
+        host: "admins.test",
+        cookie: adminCookie,
+        body: {
+          freeEnabled: true,
+          freeExpiryValue: 3,
+          freeExpiryUnit: "days",
+          vipPrices: {
+            currency: "IDR",
+            prices: { days: 7000, months: 90000 },
+            lifetime: 1200000,
+          },
+        },
+      });
+      assert.equal(settings.status, 200);
+      const meta = await h.req("GET", "/api/meta");
+      const pub = meta.json.settings as PublicSettings;
+      assert.equal(pub.freeExpiryValue, 3);
+      assert.equal(pub.freeExpiryUnit, "days");
+      assert.equal(pub.vipPrices.prices.days, 7000);
+      assert.equal(pub.vipPrices.lifetime, 1200000);
+
+      const free = await h.req("POST", "/api/public/licenses", {
+        body: {
+          ip: "203.0.113.90",
+          clientName: "tigahari",
+          plan: "free",
+          method: "custom",
+          fqdn: "tigahari.own.web.id",
+          nsFqdn: "ns-tigahari.own.web.id",
+        },
+      });
+      assert.equal(free.status, 201);
+      const lic = free.json.license as PublicLicenseResult;
+      const days =
+        (Date.parse(lic.expiresAt!) - Date.parse(lic.createdAt)) / 86400000;
+      assert.ok(
+        days > 2.9 && days < 3.1,
+        `masa aktif gratis harus 3 hari, dapat ${days}`,
+      );
+
+      const deleteBank = await h.req(
+        "DELETE",
+        `/api/admin/payment-methods/${bank.id}`,
+        { host: "admins.test", cookie: adminCookie },
+      );
+      assert.equal(deleteBank.status, 200);
+      const deleteAccount = await h.req(
+        "DELETE",
+        `/api/admin/accounts/${account.id}`,
+        { host: "admins.test", cookie: adminCookie },
+      );
+      assert.equal(deleteAccount.status, 200);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  it("free bisa dinonaktifkan admin", async () => {
+    const h = makeHarness();
+    await h.start();
+    try {
+      const adminCookie = await loginAdmin(h);
+      const off = await h.req("PUT", "/api/admin/settings", {
+        host: "admins.test",
+        cookie: adminCookie,
+        body: { freeEnabled: false },
+      });
+      assert.equal(off.status, 200);
+      const free = await h.req("POST", "/api/public/licenses", {
+        body: {
+          ip: "203.0.113.91",
+          clientName: "tutup",
+          plan: "free",
+          method: "custom",
+          fqdn: "tutup.own.web.id",
+          nsFqdn: "ns-tutup.own.web.id",
+        },
+      });
+      assert.equal(free.status, 403);
     } finally {
       await h.stop();
     }

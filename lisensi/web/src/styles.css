@@ -1453,3 +1453,157 @@ a.btn {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Pembayaran (QRIS, e-wallet, bank) dan daftar lisensi akun */
+.pay-methods {
+  display: grid;
+  gap: var(--sp-4);
+  margin-top: var(--sp-4);
+}
+
+.pay-group {
+  display: grid;
+  gap: var(--sp-1);
+}
+
+.pay-group__title {
+  font-size: var(--step-3);
+}
+
+.pay-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--sp-3);
+  margin-top: var(--sp-2);
+}
+
+.pay-card {
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  border-radius: var(--r-sm);
+  padding: var(--sp-4);
+  display: grid;
+  gap: var(--sp-2);
+  align-content: start;
+}
+
+.pay-card__head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  align-items: center;
+}
+
+.pay-qr {
+  display: block;
+  width: 100%;
+  max-width: 260px;
+  height: auto;
+  border-radius: var(--r-sm);
+  background: #fff;
+  justify-self: center;
+}
+
+.pay-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  align-items: center;
+}
+
+.pay-row__key {
+  color: var(--muted);
+  font-size: var(--step-1);
+  min-width: 86px;
+}
+
+.pay-row__val {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.pay-panel {
+  margin-top: var(--sp-4);
+  padding-top: var(--sp-4);
+  border-top: 1px solid var(--border);
+  display: grid;
+  gap: var(--sp-3);
+}
+
+.pay-panel .form {
+  margin-top: 0;
+}
+
+.pay-amount {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--r-sm);
+  background: var(--accent-soft);
+  border: 1px solid rgba(111, 240, 196, 0.35);
+}
+
+.pay-amount strong {
+  font-size: var(--step-4);
+  color: var(--accent);
+}
+
+.lic-list {
+  display: grid;
+  gap: var(--sp-3);
+}
+
+.lic-item {
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  padding: var(--sp-4);
+  background: var(--surface-2);
+  display: grid;
+  gap: var(--sp-3);
+}
+
+.lic-item__head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  align-items: center;
+}
+
+.lic-item__badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.lic-item .row-actions {
+  justify-content: flex-start;
+  align-items: center;
+}
+
+.settings-block {
+  display: grid;
+  gap: var(--sp-2);
+  padding: var(--sp-4);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+}
+
+.input-group {
+  display: flex;
+  gap: var(--sp-2);
+  align-items: center;
+}
+
+.input-group .control:first-child {
+  max-width: 140px;
+}
+
+.price-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: var(--sp-3);
+}

@@ -119,6 +119,20 @@ ui_kv "Tanggal" "$DATEVPS  $TIMEZONE"
 ui_kv "Uptime" "$SERONLINE"
 ui_kv "IP VPS" "$IPVPS"
 ui_kv "Domain" "${domain:--}"
+if type license_summary >/dev/null 2>&1; then
+    if license_summary; then
+        lic_status_color="$UI_OK"
+    else
+        case "$LIC_SUMMARY_STATE" in
+            expired | revoked | ip | not_found) lic_status_color="$UI_ERR" ;;
+            *) lic_status_color="$UI_WARN" ;;
+        esac
+    fi
+    ui_kv "Klien" "${LIC_SUMMARY_CLIENT:--}"
+    ui_kv "Paket" "$(printf '%s' "$LIC_SUMMARY_PLAN" | tr 'a-z' 'A-Z')"
+    ui_kv "Status Script" "$LIC_SUMMARY_STATUS" "$lic_status_color"
+    ui_kv "Masa Aktif" "$LIC_SUMMARY_EXPIRES"
+fi
 ui_footer "$UI_BRAND_FOOTER"
 
 ui_blank

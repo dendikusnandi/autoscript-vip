@@ -1,5 +1,7 @@
 export const SESSION_COOKIE = "lisensi_session";
 export const VIP_SESSION_COOKIE = "lisensi_vip";
+export const ACCOUNT_COOKIE = "lisensi_account";
+export const ACCOUNT_SESSION_DAYS = 30;
 
 export interface AuthDeps {
   sessionSecret: string;
@@ -284,4 +286,77 @@ export async function vipLicenseId(
   const token = recipes[VIP_SESSION_COOKIE];
   if (!token) return null;
   return verifyVipToken(deps.sessionSecret, token);
+}
+
+export async function createAccountToken(
+  secret: string,
+  accountId: number,
+  days: number,
+): Promise<string> {
+  const payload = base64UrlEncode(
+    encoder.encode(
+      JSON.stringify({ aid: accountId, exp: Date.now() + days * 86400000 }),
+    ),
+  );
+  const signature = await sign(secret, payload);
+  return `${payload}.${signature}`;
+}
+
+export async function verifyAccountToken(
+  secret: string,
+  token: string,
+): Promise<number | null> {
+  if (!secret || !token) return null;
+  const idx = token.lastIndexOf(".");
+  if (idx <= 0) return null;
+  const payload = token.slice(0, idx);
+  const signature = token.slice(idx + 1);
+  const expected = await sign(secret, payload);
+  if (!bytesEqual(encoder.encode(signature), encoder.encode(expected)))
+    return null;
+  try {
+    const data = JSON.parse(
+      new TextDecoder().decode(base64UrlDecode(payload)),
+    ) as { aid?: unknown; exp?: unknown };
+    if (typeof data.aid !== "number" || !Number.isInteger(data.aid))
+      return null;
+    if (typeof data.exp !== "number" || data.exp <= Date.now()) return null;
+    return data.aid;
+  } catch {
+    return null;
+  }
+}
+
+export function accountSessionCookie(token: string, deps: AuthDeps): string {
+  const parts = [
+    `${ACCOUNT_COOKIE}=${encodeURIComponent(token)}`,
+    "Path=/",
+    "HttpOnly",
+    "SameSite=Lax",
+    `Max-Age=${ACCOUNT_SESSION_DAYS * 86400}`,
+  ];
+  if (deps.cookieSecure) parts.push("Secure");
+  return parts.join("; ");
+}
+
+export function clearAccountSessionCookie(deps: AuthDeps): string {
+  const parts = [
+    `${ACCOUNT_COOKIE}=`,
+    "Path=/",
+    "HttpOnly",
+    "SameSite=Lax",
+    "Max-Age=0",
+  ];
+  if (deps.cookieSecure) parts.push("Secure");
+  return parts.join("; ");
+}
+
+export async function accountIdFromCookie(
+  cookieHeader: string | undefined,
+  deps: AuthDeps,
+): Promise<number | null> {
+  const cookies = parseCookies(cookieHeader);
+  const token = cookies[ACCOUNT_COOKIE];
+  if (!token) return null;
+  return verifyAccountToken(deps.sessionSecret, token);
 }

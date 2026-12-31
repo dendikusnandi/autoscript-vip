@@ -1149,6 +1149,12 @@ cat >/etc/cron.d/xp_all <<-END
 	END
     rm -f /etc/cron.d/limit_ip /etc/cron.d/limit_ip2 /etc/cron.d/log.xray
     echo "*/1 * * * * root echo -n > /var/log/nginx/access.log" >/etc/cron.d/log.nginx
+    cat >/etc/cron.d/autoscript-license <<-END
+		SHELL=/bin/sh
+		PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+		* * * * * root /usr/local/sbin/license-check --enforce >/dev/null 2>&1
+	END
+    chmod 644 /etc/cron.d/autoscript-license
     service cron restart
     cat >/home/daily_reboot <<-END
 		5

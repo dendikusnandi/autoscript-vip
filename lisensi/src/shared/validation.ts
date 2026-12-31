@@ -78,7 +78,7 @@ export function validateSubdomainLabel(value: string): string | null {
     return "Subdomain 1–30 karakter: huruf kecil, angka, tanda hubung, tidak diawali/diakhiri tanda hubung.";
   }
   if (label.startsWith("ns-"))
-    return 'Subdomain tidak boleh diawali "ns-" (dipakai untuk NS SlowDNS).';
+    return 'Subdomain tidak boleh diawali "ns-" (dipakai untuk nameserver).';
   if (RESERVED_LABELS.has(label))
     return `Subdomain "${label}" dicadangkan sistem; pilih nama lain.`;
   return null;
@@ -88,7 +88,7 @@ export function fqdnFor(subdomain: string, domain: string): string {
   return `${normalizeSubdomain(subdomain)}.${domain.trim().toLowerCase()}`;
 }
 
-/** NS SlowDNS: ns- + FQDN subdomain. sg.own.web.id -> ns-sg.own.web.id */
+/** Nameserver tunnel: ns- + FQDN subdomain. sg.own.web.id -> ns-sg.own.web.id */
 export function nsFqdnFor(fqdn: string): string {
   return `ns-${fqdn.trim().toLowerCase()}`;
 }
@@ -242,16 +242,65 @@ export function validateCustomFqdn(value: string): string | null {
   if (fqdn.split(".").length < 3)
     return "Isi subdomain lengkap minimal 3 bagian. Contoh: sg.domainanda.com";
   if (fqdn.startsWith("ns-"))
-    return 'Subdomain tidak boleh diawali "ns-" (dipakai untuk NS SlowDNS).';
+    return 'Subdomain tidak boleh diawali "ns-" (dipakai untuk nameserver).';
   return null;
 }
 
 export function validateCustomNs(value: string, fqdn: string): string | null {
   const ns = normalizeSubdomain(value);
-  if (!ns) return "NS SlowDNS wajib diisi (contoh: ns-sg.domainanda.com).";
+  if (!ns) return "NS wajib diisi (contoh: ns-sg.domainanda.com).";
   if (!isValidDomainName(ns))
-    return "Format NS SlowDNS tidak valid. Contoh: ns-sg.domainanda.com";
+    return "Format NS tidak valid. Contoh: ns-sg.domainanda.com";
   if (ns === normalizeSubdomain(fqdn))
-    return "NS SlowDNS tidak boleh sama dengan subdomain.";
+    return "NS tidak boleh sama dengan subdomain.";
+  return null;
+}
+
+export const PAYMENT_METHOD_TYPES = ["ewallet", "bank", "qris"] as const;
+export type PaymentMethodType = (typeof PAYMENT_METHOD_TYPES)[number];
+
+export function isPaymentMethodType(value: string): value is PaymentMethodType {
+  return (PAYMENT_METHOD_TYPES as readonly string[]).includes(value);
+}
+
+export const PAYMENT_TYPE_LABELS: Record<PaymentMethodType, string> = {
+  ewallet: "E-Wallet",
+  bank: "Transfer Bank",
+  qris: "QRIS",
+};
+
+/** Harga default VIP (Rupiah); admin bisa mengubah semuanya lewat panel admin. */
+export const DEFAULT_VIP_PRICES: Record<ExpiryUnit, number> = {
+  minutes: 500,
+  hours: 2000,
+  days: 5000,
+  weeks: 25000,
+  months: 75000,
+  years: 500000,
+};
+export const DEFAULT_VIP_LIFETIME_PRICE = 1000000;
+export const DEFAULT_FREE_EXPIRY_VALUE = 7;
+export const DEFAULT_FREE_EXPIRY_UNIT: ExpiryUnit = "days";
+
+export function computeVipPrice(
+  expiry:
+    | { kind: "lifetime" }
+    | { kind: "duration"; value: number; unit: ExpiryUnit },
+  prices: Record<ExpiryUnit, number>,
+  lifetimePrice: number,
+): number {
+  if (expiry.kind === "lifetime") return Math.max(0, Math.trunc(lifetimePrice));
+  const unitPrice = prices[expiry.unit] ?? 0;
+  return Math.max(0, Math.trunc(unitPrice * expiry.value));
+}
+
+export const ACCOUNT_PASSWORD_MIN = 8;
+export const ACCOUNT_PASSWORD_MAX = 128;
+
+export function validateAccountPassword(value: string): string | null {
+  if (value.length < ACCOUNT_PASSWORD_MIN)
+    return `Password minimal ${ACCOUNT_PASSWORD_MIN} karakter.`;
+  if (value.length > ACCOUNT_PASSWORD_MAX)
+    return `Password maksimal ${ACCOUNT_PASSWORD_MAX} karakter.`;
   return null;
 }

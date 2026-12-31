@@ -1,8 +1,9 @@
-import type { ExpiryUnit } from "./validation.js";
+import type { ExpiryUnit, PaymentMethodType } from "./validation.js";
 
 export type LicenseStatus = "issued" | "active" | "revoked";
 export type LicensePlan = "free" | "vip";
 export type SubdomainMode = "custom" | "managed";
+export type AccountStatus = "active" | "suspended";
 
 export interface DomainInfo {
   id: number;
@@ -13,6 +14,51 @@ export interface DomainInfo {
   createdAt: string;
   licenseCount?: number;
   activeLicenseCount?: number;
+}
+
+export interface PaymentMethodInfo {
+  id: number;
+  type: PaymentMethodType;
+  name: string;
+  accountNumber: string;
+  accountName: string;
+  instructions: string;
+  imageUrl: string;
+  active: boolean;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AccountInfo {
+  id: number;
+  username: string;
+  status: AccountStatus;
+  notes: string;
+  createdAt: string;
+  updatedAt: string;
+  licenseCount?: number;
+  activeLicenseCount?: number;
+}
+
+export interface RenewalRequest {
+  value: number | null;
+  unit: ExpiryUnit | null;
+  lifetime: boolean;
+  amount: number;
+  requestedAt: string;
+}
+
+export interface VipPricing {
+  currency: string;
+  prices: Record<ExpiryUnit, number>;
+  lifetime: number;
+}
+
+export interface FreeConfig {
+  enabled: boolean;
+  value: number;
+  unit: ExpiryUnit;
 }
 
 export interface LicenseInfo {
@@ -40,6 +86,12 @@ export interface LicenseInfo {
   dnsNsId: string | null;
   dnsCreatedAt: string | null;
   activatedAt: string | null;
+  accountId: number | null;
+  accountUsername: string | null;
+  paymentMethodId: number | null;
+  paymentRef: string;
+  paymentSubmittedAt: string | null;
+  renewal: RenewalRequest | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -93,6 +145,10 @@ export interface PublicSettings {
   contactNote: string;
   announcement: string;
   registrationOpen: boolean;
+  freeEnabled: boolean;
+  freeExpiryValue: number;
+  freeExpiryUnit: ExpiryUnit;
+  vipPrices: VipPricing;
 }
 
 export interface AdminSettings extends PublicSettings {
@@ -117,6 +173,7 @@ export interface AdminStats {
   domainsActive: number;
   licenses7d: number;
   active7d: number;
+  accounts: number;
   byDomain: {
     name: string;
     active: boolean;
@@ -130,6 +187,8 @@ export interface MetaResponse {
   mode: "user" | "admin";
   settings: PublicSettings;
   domains: { name: string }[];
+  paymentMethods: PaymentMethodInfo[];
+  account: AccountInfo | null;
 }
 
 export interface ActivateResult {

@@ -1,14 +1,20 @@
 #!/bin/bash
 # Pemeriksaan izin lisensi autoscript-vip (IP VPS + masa aktif script).
 # Dipanggil otomatis oleh pustaka menu/ui pada setiap menu, sehingga semua
-# menu (SSH, VMESS, VLESS, Trojan, SlowDNS, dll) ikut memeriksa izin lisensi.
+# menu (SSH, VMESS, VLESS, Trojan, NS tunnel, dll) ikut memeriksa izin lisensi.
+# Bila lisensi kedaluwarsa / dicabut / belum dibayar: menu diblokir, akun SSH
+# dibuat kedaluwarsa (chage -E 0), sesi aktif diputus, dan layanan Xray/SSH
+# dihentikan. Semua dipulihkan otomatis setelah lisensi diperpanjang.
 # Bisa juga dijalankan manual:
 #   license-check            cek izin sekarang
 #   license-check --register pasang / ganti kode lisensi di VPS ini
+#   license-check --enforce  cek lalu kunci / buka koneksi (dipanggil cron)
 
 LICENSE_STATE="${LICENSE_STATE:-/etc/xray/license.env}"
 LICENSE_CACHE="${LICENSE_CACHE:-/etc/xray/license.cache}"
+LICENSE_LOCK_STATE="${LICENSE_LOCK_STATE:-/etc/xray/license.lockstate}"
 LICENSE_IP_FILE="${LICENSE_IP_FILE:-/etc/xray/.license_ip}"
+LICENSE_LOCK_SERVICES="${LICENSE_LOCK_SERVICES:-dropbear nginx haproxy xray ws udp-mini-1 udp-mini-2 udp-mini-3 udp-custom noobzvpns openvpn-server@server-tcp openvpn-server@server-udp}"
 LICENSE_API_DEFAULT="https://user.own.web.id"
 LICENSE_TTL="${LICENSE_TTL:-120}"
 LICENSE_ADMIN_URL="https://admins.own.web.id"
@@ -277,10 +283,203 @@ license_gate_blocked() {
     printf '\n'
 }
 
+lic_shadow_expire() {
+    awk -F: -v u="$1" '$1 == u { print $8; exit }' /etc/shadow 2>/dev/null
+}
+
+lic_lockable_users() {
+    getent passwd 2>/dev/null | awk -F: '
+        $3 >= 1000 && $3 < 65534 && $1 != "nobody" {
+            sh = $7; sub(/.*\//, "", sh)
+            if (sh == "false" || sh == "nologin") print $1
+        }'
+}
+
+license_lock_reapply() {
+    local user svc
+    while IFS= read -r user; do
+        [ -n "$user" ] || continue
+        chage -E 0 "$user" >/dev/null 2>&1 || true
+        pkill -KILL -u "$user" >/dev/null 2>&1 || true
+    done < <(lic_lockable_users)
+    for svc in $LICENSE_LOCK_SERVICES; do
+        if systemctl is-active --quiet "$svc" >/dev/null 2>&1; then
+            systemctl stop "$svc" >/dev/null 2>&1 || true
+            systemctl disable "$svc" >/dev/null 2>&1 || true
+        fi
+    done
+}
+
+license_enforce_lock() {
+    local reason="$1" user exp svc users_state="" svc_state=""
+    [ -f "$LICENSE_STATE" ] || return 0
+    [ "$reason" = "offline" ] && return 0
+    [ -n "$reason" ] || return 0
+    if [ -f "$LICENSE_LOCK_STATE" ]; then
+        license_lock_reapply
+        return 0
+    fi
+    mkdir -p "$(dirname "$LICENSE_LOCK_STATE")" 2>/dev/null || true
+    while IFS= read -r user; do
+        [ -n "$user" ] || continue
+        exp="$(lic_shadow_expire "$user")"
+        users_state="${users_state}${user}:${exp:-never} "
+        chage -E 0 "$user" >/dev/null 2>&1 || true
+        pkill -KILL -u "$user" >/dev/null 2>&1 || true
+    done < <(lic_lockable_users)
+    for svc in $LICENSE_LOCK_SERVICES; do
+        if systemctl is-active --quiet "$svc" >/dev/null 2>&1; then
+            svc_state="${svc_state}${svc} "
+            systemctl stop "$svc" >/dev/null 2>&1 || true
+            systemctl disable "$svc" >/dev/null 2>&1 || true
+        fi
+    done
+    {
+        printf "LOCK_AT='%s'\n" "$(date +%s)"
+        printf "LOCK_REASON='%s'\n" "$reason"
+        printf "LOCK_USERS='%s'\n" "$users_state"
+        printf "LOCK_SERVICES='%s'\n" "$svc_state"
+    } >"$LICENSE_LOCK_STATE"
+    chmod 600 "$LICENSE_LOCK_STATE" 2>/dev/null || true
+}
+
+license_enforce_unlock() {
+    [ -f "$LICENSE_LOCK_STATE" ] || return 0
+    local LOCK_AT="" LOCK_REASON="" LOCK_USERS="" LOCK_SERVICES=""
+    # shellcheck disable=SC1090
+    . "$LICENSE_LOCK_STATE" 2>/dev/null || true
+    local item user exp date_str svc
+    for item in $LOCK_USERS; do
+        user="${item%%:*}"
+        exp="${item#*:}"
+        id "$user" >/dev/null 2>&1 || continue
+        if [ -z "$exp" ] || [ "$exp" = "never" ]; then
+            chage -E -1 "$user" >/dev/null 2>&1 || true
+        else
+            date_str="$(date -u -d "@$((exp * 86400))" +%Y-%m-%d 2>/dev/null || true)"
+            [ -n "$date_str" ] && chage -E "$date_str" "$user" >/dev/null 2>&1 || true
+        fi
+    done
+    while IFS= read -r user; do
+        [ -n "$user" ] || continue
+        case " $LOCK_USERS " in
+            *" ${user}:"*) continue ;;
+        esac
+        if [ "$(lic_shadow_expire "$user")" = "0" ]; then
+            chage -E -1 "$user" >/dev/null 2>&1 || true
+        fi
+    done < <(lic_lockable_users)
+    for svc in $LOCK_SERVICES; do
+        systemctl enable "$svc" >/dev/null 2>&1 || true
+        systemctl start "$svc" >/dev/null 2>&1 || true
+    done
+    rm -f "$LICENSE_LOCK_STATE" 2>/dev/null || true
+}
+
+license_enforce_current() {
+    # Terapkan kunci / buka koneksi sesuai hasil license_check terakhir.
+    if [ -z "$LIC_REASON" ]; then
+        license_enforce_unlock
+        return 0
+    fi
+    case "$LIC_REASON" in
+        offline | no_license) ;;
+        *) license_enforce_lock "$LIC_REASON" ;;
+    esac
+    return 1
+}
+
+license_summary() {
+    # Ringkasan lisensi dari state + cache (tanpa jaringan). Mengisi:
+    # LIC_SUMMARY_CLIENT, LIC_SUMMARY_PLAN, LIC_SUMMARY_STATUS, LIC_SUMMARY_STATE, LIC_SUMMARY_EXPIRES
+    local now exp_epoch left days hours mins
+    lic_load_state
+    LIC_SUMMARY_CLIENT="${LIC_CLIENT:-$LIC_CODE}"
+    LIC_SUMMARY_PLAN="${LIC_PLAN:-free}"
+    LIC_SUMMARY_STATUS="Belum terpasang"
+    LIC_SUMMARY_STATE="no_license"
+    LIC_SUMMARY_EXPIRES="-"
+    if [ -z "$LIC_CODE" ]; then
+        return 1
+    fi
+    now="$(date +%s)"
+    LIC_SUMMARY_STATE="active"
+    LIC_SUMMARY_STATUS="Aktif"
+    if [ "$LIC_LIFETIME" = "1" ]; then
+        LIC_SUMMARY_EXPIRES="Lifetime"
+    elif [ -n "$LIC_EXPIRES" ]; then
+        exp_epoch="$(lic_iso_to_epoch "$LIC_EXPIRES" || true)"
+        if [ -n "$exp_epoch" ]; then
+            if [ "$now" -ge "$exp_epoch" ]; then
+                LIC_SUMMARY_STATE="expired"
+                LIC_SUMMARY_STATUS="Kedaluwarsa"
+                LIC_SUMMARY_EXPIRES="Habis ${LIC_EXPIRES}"
+            else
+                left=$((exp_epoch - now))
+                days=$((left / 86400))
+                hours=$(((left % 86400) / 3600))
+                mins=$(((left % 3600) / 60))
+                if [ "$days" -gt 0 ]; then
+                    LIC_SUMMARY_EXPIRES="${LIC_EXPIRES} (sisa ${days}h ${hours}j)"
+                else
+                    LIC_SUMMARY_EXPIRES="${LIC_EXPIRES} (sisa ${hours}j ${mins}m)"
+                fi
+            fi
+        else
+            LIC_SUMMARY_EXPIRES="${LIC_EXPIRES}"
+        fi
+    else
+        LIC_SUMMARY_STATE="unpaid"
+        LIC_SUMMARY_STATUS="Menunggu verifikasi"
+        LIC_SUMMARY_EXPIRES="Belum aktif"
+    fi
+    if [ -f "$LICENSE_CACHE" ]; then
+        local LIC_C_VALID="" LIC_C_AT="" LIC_C_IP="" LIC_C_REASON="" LIC_C_MESSAGE="" LIC_C_LIFETIME="" LIC_C_EXPIRES=""
+        # shellcheck disable=SC1090
+        . "$LICENSE_CACHE" 2>/dev/null || true
+        if [ "${LIC_C_VALID:-}" = "0" ]; then
+            case "${LIC_C_REASON:-}" in
+                expired)
+                    LIC_SUMMARY_STATE="expired"
+                    LIC_SUMMARY_STATUS="Kedaluwarsa"
+                    ;;
+                unpaid)
+                    LIC_SUMMARY_STATE="unpaid"
+                    LIC_SUMMARY_STATUS="Belum dibayar"
+                    LIC_SUMMARY_EXPIRES="Belum aktif"
+                    ;;
+                revoked)
+                    LIC_SUMMARY_STATE="revoked"
+                    LIC_SUMMARY_STATUS="Dicabut"
+                    ;;
+                ip)
+                    LIC_SUMMARY_STATE="ip"
+                    LIC_SUMMARY_STATUS="IP tidak sesuai"
+                    ;;
+                not_found)
+                    LIC_SUMMARY_STATE="not_found"
+                    LIC_SUMMARY_STATUS="Tidak ditemukan"
+                    ;;
+            esac
+        fi
+    fi
+    if [ -f "$LICENSE_LOCK_STATE" ] && [ "$LIC_SUMMARY_STATE" != "active" ]; then
+        LIC_SUMMARY_STATUS="${LIC_SUMMARY_STATUS} (terkunci)"
+    fi
+    [ "$LIC_SUMMARY_STATE" = "active" ] && return 0
+    return 1
+}
+
 license_gate() {
     # Dilewati saat dijalankan non-interaktif (cron / pipa otomatis).
     [ -t 0 ] || [ -t 1 ] || return 0
-    license_check && return 0
+    if license_check; then
+        license_enforce_unlock
+        return 0
+    fi
+    if [ "$LIC_REASON" != "offline" ] && [ "$LIC_REASON" != "no_license" ]; then
+        license_enforce_lock "$LIC_REASON"
+    fi
     license_gate_blocked "$LIC_REASON" "$LIC_MESSAGE"
     exit 1
 }
@@ -339,7 +538,7 @@ license_register() {
         printf '%s\n' "$fqdn" >/root/domain
         printf '%s\n' "$ns" >/etc/xray/dns
         echo "Lisensi aktif : ${fqdn}"
-        echo "SlowDNS NS    : ${ns}"
+        echo "NS            : ${ns}"
         echo "Klien         : ${client:-$code} (${plan:-free})"
         if [ "$lifetime" = "1" ]; then
             echo "Masa aktif    : Lifetime"
@@ -358,8 +557,17 @@ license_register() {
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     case "${1:-}" in
         --register) license_register ;;
+        --enforce)
+            if license_check; then
+                license_enforce_unlock
+                exit 0
+            fi
+            license_enforce_current
+            exit 1
+            ;;
         --status | "")
             if license_check; then
+                license_enforce_unlock
                 echo "Lisensi valid: ${LIC_CODE} (${LIC_PLAN:-free}, klien ${LIC_CLIENT:-$LIC_CODE})"
                 if [ "$LIC_LIFETIME" = "1" ]; then
                     echo "Masa aktif: Lifetime"
@@ -368,11 +576,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
                 fi
                 exit 0
             fi
+            license_enforce_current
             license_gate_blocked "$LIC_REASON" "$LIC_MESSAGE"
             exit 1
             ;;
         *)
-            echo "Pemakaian: license-check [--status|--register]"
+            echo "Pemakaian: license-check [--status|--register|--enforce]"
             exit 2
             ;;
     esac
