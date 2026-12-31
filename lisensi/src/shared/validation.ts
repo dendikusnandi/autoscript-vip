@@ -9,12 +9,13 @@ export function isValidDomainName(value: string): boolean {
 }
 
 /** IPv4 publik; menolak private/loopback/link-local/CGNAT/reserved. */
+const IPV4_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
+
 export function isValidPublicIpv4(value: string): boolean {
-  const ip = value.trim();
-  const parts = ip.split('.');
-  if (parts.length !== 4) return false;
+  const match = IPV4_RE.exec(value.trim());
+  if (!match) return false;
   const nums: number[] = [];
-  for (const part of parts) {
+  for (const part of match.slice(1)) {
     if (!/^(0|[1-9]\d{0,2})$/.test(part)) return false;
     const n = Number(part);
     if (n > 255) return false;

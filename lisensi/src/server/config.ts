@@ -17,8 +17,13 @@ export interface Config {
   cfApiKey: string;
   simulate: boolean;
   seedDomains: string[];
-  allowLocalHosts: boolean;
+  hostModes: Record<string, HostMode>;
 }
+
+export type HostMode = 'user' | 'admin';
+
+const LOCAL_ADMIN_HOSTS = ['admin.localhost'];
+const LOCAL_USER_HOSTS = ['localhost', '127.0.0.1', '::1', '[::1]'];
 
 function envBool(value: string | undefined, fallback: boolean): boolean {
   if (value === undefined || value === '') return fallback;
@@ -28,14 +33,21 @@ function envBool(value: string | undefined, fallback: boolean): boolean {
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const simulate = envBool(env.LICENSE_SIMULATE, false);
   const dataDir = env.LICENSE_DATA_DIR || '/var/lib/autoscript-license';
+  const userHost = (env.LICENSE_USER_HOST || 'user.own.web.id').toLowerCase();
+  const adminHost = (env.LICENSE_ADMIN_HOST || 'admins.own.web.id').toLowerCase();
+  const hostModes: Record<string, HostMode> = { [userHost]: 'user', [adminHost]: 'admin' };
+  if (envBool(env.LICENSE_ALLOW_LOCAL_HOSTS, simulate)) {
+    for (const host of LOCAL_ADMIN_HOSTS) hostModes[host] = 'admin';
+    for (const host of LOCAL_USER_HOSTS) hostModes[host] = 'user';
+  }
   return {
     port: Number(env.SERVER_PORT || env.LICENSE_PORT || 8090),
     bindHost: env.LICENSE_HOST || '127.0.0.1',
     dataDir,
     dbPath: env.LICENSE_DB_PATH || path.join(dataDir, 'license.db'),
     webDist: env.LICENSE_WEB_DIST || path.resolve(process.cwd(), 'dist/web'),
-    userHost: (env.LICENSE_USER_HOST || 'user.own.web.id').toLowerCase(),
-    adminHost: (env.LICENSE_ADMIN_HOST || 'admins.own.web.id').toLowerCase(),
+    userHost,
+    adminHost,
     cookieSecure: envBool(env.LICENSE_COOKIE_SECURE, true),
     sessionSecret: env.LICENSE_SESSION_SECRET || '',
     adminPassword: env.LICENSE_ADMIN_PASSWORD || '',
@@ -47,7 +59,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       .split(',')
       .map((d) => d.trim().toLowerCase())
       .filter(Boolean),
-    allowLocalHosts: envBool(env.LICENSE_ALLOW_LOCAL_HOSTS, simulate),
+    hostModes,
   };
 }
 

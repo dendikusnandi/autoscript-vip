@@ -1,4 +1,4 @@
-import type { CfClient } from './cloudflare.js';
+import { isCloudflareNotFound, type CfClient } from './cloudflare.js';
 
 export class DnsConflictError extends Error {
   constructor(message: string) {
@@ -106,8 +106,7 @@ export async function removeLicenseDns(
     try {
       await cf.deleteRecord(zoneId, id);
     } catch (err) {
-      const status = (err as { status?: number | null }).status;
-      if (status === 404) continue;
+      if (isCloudflareNotFound(err)) continue;
       throw err;
     }
   }

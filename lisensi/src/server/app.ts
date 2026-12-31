@@ -139,14 +139,7 @@ export function createApp(deps: AppDeps): Express {
   const loginLimit = new RateLimiter(10, 10 * 60_000);
 
   function modeFor(req: Request): Mode | null {
-    const host = hostWithoutPort(req.headers.host);
-    if (host === config.adminHost) return 'admin';
-    if (host === config.userHost) return 'user';
-    if (config.allowLocalHosts) {
-      if (host === 'admin.localhost') return 'admin';
-      if (host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]') return 'user';
-    }
-    return null;
+    return config.hostModes[hostWithoutPort(req.headers.host)] ?? null;
   }
 
   function adminSettings(): AdminSettings {

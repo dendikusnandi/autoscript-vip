@@ -44,7 +44,7 @@ function makeHarness() {
     cfApiKey: '',
     simulate: true,
     seedDomains: ['own.web.id', 'dendikusnandi.my.id'],
-    allowLocalHosts: false,
+    hostModes: { 'user.test': 'user', 'admins.test': 'admin' },
   };
   const store = new Store(config.dbPath);
   const cf = new SimulatedCloudflareClient();

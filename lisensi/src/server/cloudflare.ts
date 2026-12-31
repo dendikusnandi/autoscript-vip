@@ -9,6 +9,11 @@ export class CloudflareError extends Error {
   }
 }
 
+/** Cloudflare membalas 404 atau kode 81044 bila record DNS sudah tidak ada. */
+export function isCloudflareNotFound(err: unknown): boolean {
+  return err instanceof CloudflareError && (err.status === 404 || err.code === 81044);
+}
+
 export interface CfRecord {
   id: string;
   name: string;
