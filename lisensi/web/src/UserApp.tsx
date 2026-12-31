@@ -46,7 +46,7 @@ export function UserApp({ meta }: { meta: MetaResponse }) {
       setLockedIp(res.license.ip);
       setError(null);
     } catch (err) {
-      if (err instanceof ApiRequestError && err.status === 404) {
+      if (err instanceof ApiRequestError && err.isNotFound) {
         setLockedIp(null);
       } else {
         setLookupMsg({ kind: 'error', text: err instanceof Error ? err.message : 'Gagal mengecek IP.' });

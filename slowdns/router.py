@@ -75,10 +75,10 @@ def load_upstreams():
                 line = raw.split("#", 1)[0].strip()
                 if not line:
                     continue
-                parts = line.split()
-                if len(parts) != 3:
+                try:
+                    domain, low, high = line.split()
+                except ValueError:
                     continue
-                domain, low, high = parts
                 labels = tuple(domain.lower().rstrip(".").split("."))
                 if labels and low.isdigit() and high.isdigit():
                     rows.append((labels, (int(low), int(high))))

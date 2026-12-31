@@ -71,7 +71,7 @@ export function AdminApp({ initialSettings }: { initialSettings: PublicSettings 
   const [passError, setPassError] = useState('');
 
   const handleAuthError = useCallback((err: unknown) => {
-    if (err instanceof ApiRequestError && err.status === 401) {
+    if (err instanceof ApiRequestError && err.isUnauthorized) {
       setAuth('login');
       return true;
     }

@@ -1,12 +1,37 @@
+export type ApiErrorKind = 'network' | 'unauthorized' | 'not_found' | 'conflict' | 'client' | 'server';
+
+const KIND_BY_STATUS: Readonly<Record<number, ApiErrorKind>> = {
+  401: 'unauthorized',
+  404: 'not_found',
+  409: 'conflict',
+};
+
+function kindForStatus(status: number): ApiErrorKind {
+  if (status === 0) return 'network';
+  const known = KIND_BY_STATUS[status];
+  if (known) return known;
+  return status >= 500 ? 'server' : 'client';
+}
+
 export class ApiRequestError extends Error {
   field?: string;
   status: number;
+  kind: ApiErrorKind;
 
   constructor(message: string, status: number, field?: string) {
     super(message);
     this.name = 'ApiRequestError';
     this.status = status;
     this.field = field;
+    this.kind = kindForStatus(status);
+  }
+
+  get isUnauthorized(): boolean {
+    return this.kind === 'unauthorized';
+  }
+
+  get isNotFound(): boolean {
+    return this.kind === 'not_found';
   }
 }
 

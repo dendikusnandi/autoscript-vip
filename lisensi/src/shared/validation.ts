@@ -8,29 +8,44 @@ export function isValidDomainName(value: string): boolean {
   return DOMAIN_RE.test(value.trim().toLowerCase());
 }
 
-/** IPv4 publik; menolak private/loopback/link-local/CGNAT/reserved. */
+/** IPv4 publik; menolak private/loopback/link-local/CGNAT/reserved (RFC 6890). */
 const IPV4_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
+
+const NON_PUBLIC_IPV4_CIDRS: ReadonlyArray<readonly [base: number, prefix: number]> = [
+  [0x00000000, 8], // 0.0.0.0/8 "this network"
+  [0x0a000000, 8], // 10.0.0.0/8 private
+  [0x64400000, 10], // 100.64.0.0/10 CGNAT
+  [0x7f000000, 8], // 127.0.0.0/8 loopback
+  [0xa9fe0000, 16], // 169.254.0.0/16 link-local
+  [0xac100000, 12], // 172.16.0.0/12 private
+  [0xc0000000, 24], // 192.0.0.0/24 IETF protocol assignments
+  [0xc0000200, 24], // 192.0.2.0/24 documentation
+  [0xc0a80000, 16], // 192.168.0.0/16 private
+  [0xc6120000, 15], // 198.18.0.0/15 benchmarking
+  [0xe0000000, 4], // 224.0.0.0/4 multicast + 240.0.0.0/4 reserved
+];
+
+function ipv4ToInt(octets: number[]): number {
+  return octets.reduce((acc, n) => ((acc << 8) | n) >>> 0, 0);
+}
+
+function inIpv4Cidr(ip: number, base: number, prefix: number): boolean {
+  const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
+  return ((ip & mask) >>> 0) === base;
+}
 
 export function isValidPublicIpv4(value: string): boolean {
   const match = IPV4_RE.exec(value.trim());
   if (!match) return false;
-  const nums: number[] = [];
+  const octets: number[] = [];
   for (const part of match.slice(1)) {
     if (!/^(0|[1-9]\d{0,2})$/.test(part)) return false;
     const n = Number(part);
     if (n > 255) return false;
-    nums.push(n);
+    octets.push(n);
   }
-  const [a, b] = nums as [number, number, number, number];
-  if (a === 0 || a === 10 || a === 127) return false;
-  if (a === 100 && b >= 64 && b <= 127) return false;
-  if (a === 169 && b === 254) return false;
-  if (a === 172 && b >= 16 && b <= 31) return false;
-  if (a === 192 && b === 168) return false;
-  if (a === 192 && b === 0 && (nums[2] === 0 || nums[2] === 2)) return false;
-  if (a === 198 && (b === 18 || b === 19)) return false;
-  if (a >= 224) return false;
-  return true;
+  const ip = ipv4ToInt(octets);
+  return !NON_PUBLIC_IPV4_CIDRS.some(([base, prefix]) => inIpv4Cidr(ip, base, prefix));
 }
 
 /** Label subdomain: huruf kecil, angka, tanda hubung; tanpa awalan ns-. */
