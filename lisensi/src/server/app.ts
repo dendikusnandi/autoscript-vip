@@ -88,7 +88,12 @@ const RATE = {
   login: { limit: 10, windowMs: 10 * 60_000 },
   vip: { limit: 10, windowMs: 10 * 60_000 },
   account: { limit: 20, windowMs: 10 * 60_000 },
+  unlock: { limit: 10, windowMs: 10 * 60_000 },
 };
+
+const UNLOCK_TTL_MS = 30 * 60_000;
+const UNLOCK_TOKEN_RE = /^[0-9a-f]{64}$/;
+const SCRIPT_KEY_RE = /^[0-9a-f]{64}$/;
 
 const MAX_PAYMENT_IMAGE_LENGTH = 2_500_000;
 
@@ -1439,6 +1444,146 @@ route("POST", /^\/api\/setup\/check$/, "any", async ({ deps, ip, body }) => {
   return json(200, res);
 });
 
+// ---------- Kunci dekripsi sekali pakai (install/update script terenkripsi) ----------
+route(
+  "POST",
+  /^\/api\/setup\/unlock\/issue$/,
+  "any",
+  async ({ deps, ip, body }) => {
+    const { store, config } = deps;
+    if (
+      !(await store.takeRateLimit(
+        `unlock:issue:${ip}`,
+        RATE.unlock.limit,
+        RATE.unlock.windowMs,
+      ))
+    ) {
+      return fail(
+        429,
+        "Terlalu banyak permintaan kunci dekripsi. Coba lagi beberapa menit lagi.",
+      );
+    }
+    if (!SCRIPT_KEY_RE.test(config.scriptKey.trim().toLowerCase())) {
+      return fail(503, "Kunci rilis script belum diatur di server.");
+    }
+    const code = normalizeLicenseCode(
+      typeof body.code === "string" ? body.code : "",
+    );
+    if (!isValidLicenseCode(code)) {
+      return fail(
+        400,
+        "Format kode lisensi tidak valid. Contoh: DRS-ABCD-EFGH-JKLM",
+        "code",
+      );
+    }
+    const lic = await store.getLicenseByCode(code);
+    if (!lic) return fail(404, "Kode lisensi tidak ditemukan.");
+    const usable = checkLicenseUsable(lic, ip);
+    if (!usable.ok) {
+      await store.logEvent(
+        "unlock_rejected",
+        `Permintaan kunci dekripsi ${lic.code} ditolak: ${usable.message}`,
+        lic.id,
+      );
+      return fail(403, usable.message);
+    }
+    const nowMs = Date.now();
+    const expiresAtMs = nowMs + UNLOCK_TTL_MS;
+    const token = randomHex(32);
+    await store.deleteExpiredUnlockTokens(nowMs);
+    await store.createUnlockToken({
+      licenseId: lic.id,
+      tokenHash: await sha256Hex(token),
+      ip,
+      nowMs,
+      expiresAtMs,
+    });
+    await store.logEvent(
+      "unlock_issue",
+      `Token dekripsi dibuat untuk ${lic.code} (berlaku 30 menit, IP ${ip})`,
+      lic.id,
+    );
+    return json(200, {
+      ok: true,
+      token,
+      expiresAt: new Date(expiresAtMs).toISOString(),
+      ttlSeconds: UNLOCK_TTL_MS / 1000,
+    });
+  },
+);
+
+route(
+  "POST",
+  /^\/api\/setup\/unlock\/key$/,
+  "any",
+  async ({ deps, ip, body }) => {
+    const { store, config } = deps;
+    if (
+      !(await store.takeRateLimit(
+        `unlock:key:${ip}`,
+        RATE.unlock.limit,
+        RATE.unlock.windowMs,
+      ))
+    ) {
+      return fail(
+        429,
+        "Terlalu banyak permintaan kunci dekripsi. Coba lagi beberapa menit lagi.",
+      );
+    }
+    if (!SCRIPT_KEY_RE.test(config.scriptKey.trim().toLowerCase())) {
+      return fail(503, "Kunci rilis script belum diatur di server.");
+    }
+    const token =
+      typeof body.token === "string" ? body.token.trim().toLowerCase() : "";
+    if (!UNLOCK_TOKEN_RE.test(token)) {
+      return fail(400, "Token dekripsi tidak valid.", "token");
+    }
+    const tokenHash = await sha256Hex(token);
+    const nowMs = Date.now();
+    const row = await store.getUnlockTokenByHash(tokenHash);
+    if (!row) return fail(404, "Token dekripsi tidak ditemukan.");
+    if (row.ip !== ip) {
+      return fail(403, "Token dekripsi ini milik IP VPS lain.");
+    }
+    if (row.used_at !== null) {
+      return fail(
+        410,
+        "Token dekripsi sudah dipakai. Jalankan ulang install.sh untuk meminta token baru.",
+      );
+    }
+    if (row.expires_at <= nowMs) {
+      return fail(
+        410,
+        "Token dekripsi sudah kedaluwarsa (batas 30 menit). Jalankan ulang install.sh untuk meminta token baru.",
+      );
+    }
+    const lic = await store.getLicenseById(row.license_id);
+    if (!lic) return fail(404, "Lisensi untuk token ini tidak ditemukan.");
+    const usable = checkLicenseUsable(lic, ip);
+    if (!usable.ok) {
+      await store.logEvent(
+        "unlock_rejected",
+        `Pembukaan kunci dekripsi ${lic.code} ditolak: ${usable.message}`,
+        lic.id,
+      );
+      return fail(403, usable.message);
+    }
+    if (!(await store.consumeUnlockToken(tokenHash, ip, nowMs))) {
+      return fail(
+        410,
+        "Token dekripsi sudah dipakai. Jalankan ulang install.sh untuk meminta token baru.",
+      );
+    }
+    const wrappedKey = await wrapScriptKey(token, config.scriptKey);
+    await store.logEvent(
+      "unlock_redeem",
+      `Kunci dekripsi script dibuka untuk ${lic.code} (IP ${ip})`,
+      lic.id,
+    );
+    return json(200, { ok: true, wrappedKey });
+  },
+);
+
 // ---------- Admin auth ----------
 route(
   "POST",
@@ -2678,10 +2823,7 @@ export async function handleRequest(
   }
   if (
     !mode &&
-    !(
-      matched.access === "any" &&
-      (pathname === "/api/setup/activate" || pathname === "/api/setup/check")
-    )
+    !(matched.access === "any" && pathname.startsWith("/api/setup/"))
   ) {
     return fail(404, "Host tidak dikenal.");
   }
@@ -2772,6 +2914,57 @@ function randomHex(bytes: number): string {
   let out = "";
   for (const b of buf) out += b.toString(16).padStart(2, "0");
   return out;
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  let out = "";
+  for (const b of bytes) out += b.toString(16).padStart(2, "0");
+  return out;
+}
+
+function hexToBytes(hex: string): Uint8Array<ArrayBuffer> {
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i += 1) {
+    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(text),
+  );
+  return bytesToHex(new Uint8Array(digest));
+}
+
+/** base64(iv || AES-256-CBC(token, kunci rilis)) — kompatibel `openssl enc -d -aes-256-cbc -K/-iv`. */
+async function wrapScriptKey(
+  tokenHex: string,
+  scriptKeyHex: string,
+): Promise<string> {
+  const normalized = scriptKeyHex.trim().toLowerCase();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    hexToBytes(tokenHex),
+    { name: "AES-CBC" },
+    false,
+    ["encrypt"],
+  );
+  const iv = crypto.getRandomValues(new Uint8Array(16));
+  const ct = new Uint8Array(
+    await crypto.subtle.encrypt(
+      { name: "AES-CBC", iv },
+      key,
+      hexToBytes(normalized),
+    ),
+  );
+  const blob = new Uint8Array(iv.length + ct.length);
+  blob.set(iv, 0);
+  blob.set(ct, iv.length);
+  let binary = "";
+  for (const b of blob) binary += String.fromCharCode(b);
+  return btoa(binary);
 }
 
 /** Inisialisasi awal: password admin, secret sesi, seed domain. Aman dipanggil berulang. */

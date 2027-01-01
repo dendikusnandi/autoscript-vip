@@ -1,8 +1,12 @@
-import { bootstrapStore, handleRequest, type AppDeps } from './app.js';
-import { HttpCloudflareClient, SimulatedCloudflareClient, type CfClient } from './cloudflare.js';
-import type { Config, HostMode } from './config.js';
-import { fromD1, type D1DatabaseLike } from './db.js';
-import { Store } from './store.js';
+import { bootstrapStore, handleRequest, type AppDeps } from "./app.js";
+import {
+  HttpCloudflareClient,
+  SimulatedCloudflareClient,
+  type CfClient,
+} from "./cloudflare.js";
+import type { Config, HostMode } from "./config.js";
+import { fromD1, type D1DatabaseLike } from "./db.js";
+import { Store } from "./store.js";
 
 export interface AssetsFetcher {
   fetch(request: Request): Promise<Response>;
@@ -14,6 +18,7 @@ export interface Env {
   CF_API_TOKEN?: string;
   CF_AUTH_EMAIL?: string;
   CF_API_KEY?: string;
+  SCRIPT_KEY?: string;
   SESSION_SECRET?: string;
   ADMIN_PASSWORD?: string;
   SIMULATE?: string;
@@ -24,40 +29,51 @@ export interface Env {
   COOKIE_SECURE?: string;
 }
 
-const LOCAL_ADMIN_HOSTS = ['admin.localhost'];
-const LOCAL_USER_HOSTS = ['localhost', '127.0.0.1'];
+const LOCAL_ADMIN_HOSTS = ["admin.localhost"];
+const LOCAL_USER_HOSTS = ["localhost", "127.0.0.1"];
 
 function truthy(value: string | undefined): boolean {
-  return value === '1' || value?.toLowerCase() === 'true' || value?.toLowerCase() === 'yes';
+  return (
+    value === "1" ||
+    value?.toLowerCase() === "true" ||
+    value?.toLowerCase() === "yes"
+  );
 }
 
 function configFromEnv(env: Env): Config {
   const simulate = truthy(env.SIMULATE);
-  const userHost = (env.USER_HOST || 'user.own.web.id').toLowerCase();
-  const adminHost = (env.ADMIN_HOST || 'admins.own.web.id').toLowerCase();
-  const hostModes: Record<string, HostMode> = { [userHost]: 'user', [adminHost]: 'admin' };
+  const userHost = (env.USER_HOST || "user.own.web.id").toLowerCase();
+  const adminHost = (env.ADMIN_HOST || "admins.own.web.id").toLowerCase();
+  const hostModes: Record<string, HostMode> = {
+    [userHost]: "user",
+    [adminHost]: "admin",
+  };
   if (truthy(env.ALLOW_LOCAL_HOSTS)) {
-    for (const host of LOCAL_ADMIN_HOSTS) hostModes[host] = 'admin';
-    for (const host of LOCAL_USER_HOSTS) hostModes[host] = 'user';
+    for (const host of LOCAL_ADMIN_HOSTS) hostModes[host] = "admin";
+    for (const host of LOCAL_USER_HOSTS) hostModes[host] = "user";
   }
   return {
     port: 0,
-    bindHost: '',
-    dataDir: '',
-    dbPath: '',
-    webDist: '',
+    bindHost: "",
+    dataDir: "",
+    dbPath: "",
+    webDist: "",
     userHost,
     adminHost,
-    cookieSecure: env.COOKIE_SECURE === undefined ? true : truthy(env.COOKIE_SECURE),
-    sessionSecret: env.SESSION_SECRET || '',
-    adminPassword: env.ADMIN_PASSWORD || '',
-    cfApiToken: env.CF_API_TOKEN || '',
-    cfAuthEmail: env.CF_AUTH_EMAIL || '',
-    cfApiKey: env.CF_API_KEY || '',
+    cookieSecure:
+      env.COOKIE_SECURE === undefined ? true : truthy(env.COOKIE_SECURE),
+    sessionSecret: env.SESSION_SECRET || "",
+    adminPassword: env.ADMIN_PASSWORD || "",
+    cfApiToken: env.CF_API_TOKEN || "",
+    cfAuthEmail: env.CF_AUTH_EMAIL || "",
+    cfApiKey: env.CF_API_KEY || "",
+    scriptKey: env.SCRIPT_KEY || "",
     simulate,
     devDual: simulate && truthy(env.ALLOW_LOCAL_HOSTS),
-    seedDomains: (env.SEED_DOMAINS || 'own.web.id,dendikusnandi.my.id,dendikusnandi.tech')
-      .split(',')
+    seedDomains: (
+      env.SEED_DOMAINS || "own.web.id,dendikusnandi.my.id,dendikusnandi.tech"
+    )
+      .split(",")
       .map((d) => d.trim().toLowerCase())
       .filter(Boolean),
     hostModes,
@@ -97,12 +113,15 @@ async function ensureBootstrap(deps: AppDeps, env: Env): Promise<void> {
 const worker = {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    if (!url.pathname.startsWith('/api')) {
+    if (!url.pathname.startsWith("/api")) {
       if (env.ASSETS) return env.ASSETS.fetch(request);
-      return new Response(JSON.stringify({ ok: true, service: 'autoscript-license' }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json; charset=utf-8' },
-      });
+      return new Response(
+        JSON.stringify({ ok: true, service: "autoscript-license" }),
+        {
+          status: 200,
+          headers: { "Content-Type": "application/json; charset=utf-8" },
+        },
+      );
     }
     const deps = depsFromEnv(env);
     try {
@@ -110,10 +129,16 @@ const worker = {
       return await handleRequest(request, deps);
     } catch (err) {
       console.error(err);
-      return new Response(JSON.stringify({ ok: false, error: 'Terjadi kesalahan di server.' }), {
-        status: 500,
-        headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
-      });
+      return new Response(
+        JSON.stringify({ ok: false, error: "Terjadi kesalahan di server." }),
+        {
+          status: 500,
+          headers: {
+            "Content-Type": "application/json; charset=utf-8",
+            "Cache-Control": "no-store",
+          },
+        },
+      );
     }
   },
 };

@@ -5,6 +5,7 @@
 #   export CLOUDFLARE_API_KEY='...' CLOUDFLARE_EMAIL='...'   # atau CLOUDFLARE_API_TOKEN
 #   export CF_API_KEY='...' CF_AUTH_EMAIL='...'              # kredensial DNS Cloudflare untuk Worker
 #   export SESSION_SECRET="$(openssl rand -hex 32)"          # hanya saat pertama / rotasi sesi
+#   export SCRIPT_KEY="$(openssl rand -hex 32)"              # kunci rilis enkripsi script (rotasi = enkripsi ulang enc/)
 #   bash deploy/install.sh
 #
 # Atau pakai Vault: CLOUDFLARE_API_KEY="$CLOUDFLARE_API_KEY_API_KEY" CLOUDFLARE_EMAIL='...'
@@ -48,6 +49,7 @@ fi
 
 echo "[3/6] Migrasi skema ke D1 remote"
 npx wrangler d1 execute "$DB_NAME" --remote --file=migrations/0001_init.sql
+npx wrangler d1 execute "$DB_NAME" --remote --file=migrations/0004_unlock_tokens.sql
 
 echo "[4/6] Secret Worker"
 if [[ -n "${CF_API_KEY:-}" && -n "${CF_AUTH_EMAIL:-}" ]]; then
@@ -65,6 +67,11 @@ else
 fi
 if [[ -n "${ADMIN_PASSWORD:-}" ]]; then
   printf '%s' "$ADMIN_PASSWORD" | npx wrangler secret put ADMIN_PASSWORD
+fi
+if [[ -n "${SCRIPT_KEY:-}" ]]; then
+  printf '%s' "$SCRIPT_KEY" | npx wrangler secret put SCRIPT_KEY
+else
+  echo "Lewati SCRIPT_KEY (set SCRIPT_KEY 64 hex untuk memasang/mengganti kunci rilis script)."
 fi
 
 echo "[5/6] Cek DNS kustom ($USER_HOST, $ADMIN_HOST)"

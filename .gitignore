@@ -1,2 +1,6 @@
 __pycache__/
 *.py[cod]
+
+# Sumber plaintext script (master untuk scripts/encrypt-scripts.sh).
+# Yang di-commit ke GitHub hanya hasil enkripsi di enc/.
+plain/

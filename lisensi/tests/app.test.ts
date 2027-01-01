@@ -4,6 +4,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { createDecipheriv, createHash } from "node:crypto";
 import { after, before, describe, it } from "node:test";
 import type { AddressInfo } from "node:net";
 import { bootstrapStore, createApp } from "../src/server/app.js";
@@ -36,6 +37,9 @@ import {
   validateSubdomainLabel,
 } from "../src/shared/validation.js";
 
+/** Nilai palsu khusus test (bukan kunci rilis asli). */
+const FIXTURE_KEY_HEX = "0123456789abcdef".repeat(4);
+
 interface Res {
   status: number;
   json: Record<string, unknown>;
@@ -60,6 +64,7 @@ function makeHarness() {
     cfApiToken: "",
     cfAuthEmail: "",
     cfApiKey: "",
+    scriptKey: FIXTURE_KEY_HEX,
     simulate: true,
     devDual: false,
     seedDomains: ["own.web.id", "dendikusnandi.my.id"],
@@ -74,7 +79,12 @@ function makeHarness() {
   async function req(
     method: string,
     pathname: string,
-    opts: { host?: string; body?: unknown; cookie?: string } = {},
+    opts: {
+      host?: string;
+      body?: unknown;
+      cookie?: string;
+      headers?: Record<string, string>;
+    } = {},
   ): Promise<Res> {
     const payload =
       opts.body === undefined ? undefined : JSON.stringify(opts.body);
@@ -94,6 +104,7 @@ function makeHarness() {
                 }
               : {}),
             ...(opts.cookie ? { Cookie: opts.cookie } : {}),
+            ...(opts.headers ?? {}),
           },
         },
         (res) => {
@@ -1781,5 +1792,211 @@ describe("akun user, pembayaran, dan default gratis", () => {
     } finally {
       await h.stop();
     }
+  });
+});
+
+describe("kunci dekripsi script sekali pakai (30 menit)", () => {
+  const h = makeHarness();
+  const ipVps = "203.0.113.10";
+  const hdr = (ip: string) => ({ "cf-connecting-ip": ip });
+  let code = "";
+  let licenseId = 0;
+
+  before(async () => {
+    await h.start();
+    const created = await h.req("POST", "/api/public/licenses", {
+      body: {
+        ip: ipVps,
+        clientName: "dendi",
+        plan: "free",
+        method: "custom",
+        fqdn: "enskrip.own.web.id",
+        nsFqdn: "ns-enskrip.own.web.id",
+      },
+    });
+    assert.equal(created.status, 201);
+    code = (created.json.license as PublicLicenseResult).code;
+    const lic = await h.store.getLicenseByCode(code);
+    assert.ok(lic);
+    licenseId = lic.id;
+  });
+
+  after(async () => {
+    await h.stop();
+  });
+
+  it("menerbitkan token 64 hex yang berlaku 30 menit untuk IP lisensi", async () => {
+    const before = Date.now();
+    const res = await h.req("POST", "/api/setup/unlock/issue", {
+      body: { code },
+      headers: hdr(ipVps),
+    });
+    assert.equal(res.status, 200);
+    const token = String(res.json.token);
+    assert.match(token, /^[0-9a-f]{64}$/);
+    assert.equal(res.json.ttlSeconds, 1800);
+    const expiresAt = Date.parse(String(res.json.expiresAt));
+    assert.ok(expiresAt >= before + 29 * 60_000);
+    assert.ok(expiresAt <= Date.now() + 31 * 60_000);
+  });
+
+  it("menolak permintaan dari IP lain, kode salah format, dan kode tak dikenal", async () => {
+    const otherIp = await h.req("POST", "/api/setup/unlock/issue", {
+      body: { code },
+      headers: hdr("198.51.100.7"),
+    });
+    assert.equal(otherIp.status, 403);
+
+    const bad = await h.req("POST", "/api/setup/unlock/issue", {
+      body: { code: "bukan-kode" },
+      headers: hdr("198.51.100.8"),
+    });
+    assert.equal(bad.status, 400);
+    assert.equal(bad.json.field, "code");
+
+    const unknown = await h.req("POST", "/api/setup/unlock/issue", {
+      body: { code: "DRS-AAAA-BBBB-CCCC" },
+      headers: hdr("198.51.100.9"),
+    });
+    assert.equal(unknown.status, 404);
+  });
+
+  it("route unlock tetap dilayani di host tak dikenal (agar bisa diuji sebelum DNS pindah)", async () => {
+    const res = await h.req("POST", "/api/setup/unlock/issue", {
+      host: "host-baru.test",
+      body: { code: "bukan-kode" },
+      headers: hdr("198.51.100.10"),
+    });
+    assert.equal(res.status, 400);
+  });
+
+  it("mengembalikan kunci rilis terbalut token, sekali pakai, terikat IP", async () => {
+    const issued = await h.req("POST", "/api/setup/unlock/issue", {
+      body: { code },
+      headers: hdr(ipVps),
+    });
+    assert.equal(issued.status, 200);
+    const token = String(issued.json.token);
+
+    const wrongIp = await h.req("POST", "/api/setup/unlock/key", {
+      body: { token },
+      headers: hdr("198.51.100.11"),
+    });
+    assert.equal(wrongIp.status, 403);
+
+    const malformed = await h.req("POST", "/api/setup/unlock/key", {
+      body: { token: "zzz" },
+      headers: hdr(ipVps),
+    });
+    assert.equal(malformed.status, 400);
+
+    const missing = await h.req("POST", "/api/setup/unlock/key", {
+      body: { token: "f".repeat(64) },
+      headers: hdr(ipVps),
+    });
+    assert.equal(missing.status, 404);
+
+    const ok = await h.req("POST", "/api/setup/unlock/key", {
+      body: { token },
+      headers: hdr(ipVps),
+    });
+    assert.equal(ok.status, 200);
+    const blob = Buffer.from(String(ok.json.wrappedKey), "base64");
+    assert.equal(blob.length, 64, "16 byte IV + 48 byte ciphertext");
+    const decipher = createDecipheriv(
+      "aes-256-cbc",
+      Buffer.from(token, "hex"),
+      blob.subarray(0, 16),
+    );
+    const raw = Buffer.concat([
+      decipher.update(blob.subarray(16)),
+      decipher.final(),
+    ]);
+    assert.equal(raw.toString("hex"), FIXTURE_KEY_HEX);
+
+    const replay = await h.req("POST", "/api/setup/unlock/key", {
+      body: { token },
+      headers: hdr(ipVps),
+    });
+    assert.equal(replay.status, 410);
+    assert.match(String(replay.json.error), /sudah dipakai/);
+  });
+
+  it("menolak token kedaluwarsa", async () => {
+    const token = "a".repeat(64);
+    const tokenHash = createHash("sha256").update(token).digest("hex");
+    await h.store.createUnlockToken({
+      licenseId,
+      tokenHash,
+      ip: ipVps,
+      nowMs: Date.now() - 31 * 60_000,
+      expiresAtMs: Date.now() - 60_000,
+    });
+    const res = await h.req("POST", "/api/setup/unlock/key", {
+      body: { token },
+      headers: hdr(ipVps),
+    });
+    assert.equal(res.status, 410);
+    assert.match(String(res.json.error), /kedaluwarsa/);
+  });
+
+  it("menolak pembukaan kunci jika lisensi dicabut setelah token terbit", async () => {
+    const issued = await h.req("POST", "/api/setup/unlock/issue", {
+      body: { code },
+      headers: hdr(ipVps),
+    });
+    assert.equal(issued.status, 200);
+    const token = String(issued.json.token);
+
+    const adminCookie = await loginAdmin(h);
+    const revoked = await h.req(
+      "POST",
+      `/api/admin/licenses/${licenseId}/status`,
+      {
+        host: "admins.test",
+        cookie: adminCookie,
+        body: { status: "revoked" },
+      },
+    );
+    assert.equal(revoked.status, 200);
+
+    const res = await h.req("POST", "/api/setup/unlock/key", {
+      body: { token },
+      headers: hdr(ipVps),
+    });
+    assert.equal(res.status, 403);
+
+    const reissue = await h.req("POST", "/api/setup/unlock/issue", {
+      body: { code },
+      headers: hdr(ipVps),
+    });
+    assert.equal(reissue.status, 403);
+  });
+
+  it("503 jika kunci rilis belum diatur di server", async () => {
+    const saved = h.config.scriptKey;
+    h.config.scriptKey = "";
+    try {
+      const res = await h.req("POST", "/api/setup/unlock/issue", {
+        body: { code },
+        headers: hdr("198.51.100.30"),
+      });
+      assert.equal(res.status, 503);
+    } finally {
+      h.config.scriptKey = saved;
+    }
+  });
+
+  it("membatasi 10 permintaan per 10 menit per IP", async () => {
+    const ip = "198.51.100.20";
+    let last = 400;
+    for (let i = 0; i < 11; i += 1) {
+      const res = await h.req("POST", "/api/setup/unlock/issue", {
+        body: { code: "bukan-kode" },
+        headers: hdr(ip),
+      });
+      last = res.status;
+    }
+    assert.equal(last, 429);
   });
 });

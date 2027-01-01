@@ -1,4 +1,4 @@
-/** Skema SQLite/D1. File migrasi D1 ada di migrations/0001_init.sql, 0002, 0003. */
+/** Skema SQLite/D1. File migrasi D1 ada di migrations/0001_init.sql, 0002, 0003, 0004. */
 export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS domains (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -88,4 +88,16 @@ CREATE INDEX IF NOT EXISTS idx_licenses_account ON licenses(account_id);
 CREATE INDEX IF NOT EXISTS idx_payment_methods_type ON payment_methods(type);
 CREATE INDEX IF NOT EXISTS idx_events_created ON events(created_at);
 CREATE INDEX IF NOT EXISTS idx_events_license ON events(license_id);
+CREATE TABLE IF NOT EXISTS unlock_tokens (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  license_id INTEGER NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  ip TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  used_at INTEGER,
+  used_ip TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_unlock_tokens_license ON unlock_tokens(license_id);
+CREATE INDEX IF NOT EXISTS idx_unlock_tokens_expires ON unlock_tokens(expires_at);
 `;

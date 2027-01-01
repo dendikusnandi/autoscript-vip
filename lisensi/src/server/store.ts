@@ -369,6 +369,17 @@ function randomCodeChar(): string {
   return LICENSE_CODE_ALPHABET[(buf[0] ?? 0) % max]!;
 }
 
+interface UnlockTokenRow {
+  id: number;
+  license_id: number;
+  token_hash: string;
+  ip: string;
+  created_at: number;
+  expires_at: number;
+  used_at: number | null;
+  used_ip: string | null;
+}
+
 const LICENSE_STATUSES: readonly string[] = ["issued", "active", "revoked"];
 
 /** Penyimpanan data di atas D1 (produksi) atau NodeDb (dev/tes). Semua operasi async. */
@@ -539,9 +550,7 @@ export class Store {
     return r ? r.password_hash : null;
   }
 
-  async getAccountPasswordHashByUsername(
-    username: string,
-  ): Promise<{
+  async getAccountPasswordHashByUsername(username: string): Promise<{
     id: number;
     passwordHash: string;
     status: AccountStatus;
@@ -1256,6 +1265,63 @@ export class Store {
     await this.db
       .prepare("DELETE FROM rate_limits WHERE reset_at <= ?")
       .bind(Date.now())
+      .run();
+  }
+
+  // ---------- Token dekripsi sekali pakai ----------
+  async createUnlockToken(input: {
+    licenseId: number;
+    tokenHash: string;
+    ip: string;
+    nowMs: number;
+    expiresAtMs: number;
+  }): Promise<void> {
+    await this.db
+      .prepare(
+        "INSERT INTO unlock_tokens (license_id, token_hash, ip, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
+      )
+      .bind(
+        input.licenseId,
+        input.tokenHash,
+        input.ip,
+        input.nowMs,
+        input.expiresAtMs,
+      )
+      .run();
+  }
+
+  async getUnlockTokenByHash(
+    tokenHash: string,
+  ): Promise<UnlockTokenRow | null> {
+    return await this.db
+      .prepare(
+        "SELECT id, license_id, token_hash, ip, created_at, expires_at, used_at, used_ip FROM unlock_tokens WHERE token_hash = ?",
+      )
+      .bind(tokenHash)
+      .first<UnlockTokenRow>();
+  }
+
+  /** Klaim atomik: hanya pemanggil pertama yang berhasil. */
+  async consumeUnlockToken(
+    tokenHash: string,
+    ip: string,
+    nowMs: number,
+  ): Promise<boolean> {
+    const res = await this.db
+      .prepare(
+        "UPDATE unlock_tokens SET used_at = ?, used_ip = ? WHERE token_hash = ? AND ip = ? AND used_at IS NULL AND expires_at > ?",
+      )
+      .bind(nowMs, ip, tokenHash, ip, nowMs)
+      .run();
+    return res.changes === 1;
+  }
+
+  async deleteExpiredUnlockTokens(nowMs: number): Promise<void> {
+    await this.db
+      .prepare(
+        "DELETE FROM unlock_tokens WHERE expires_at <= ? OR (used_at IS NOT NULL AND used_at < ?)",
+      )
+      .bind(nowMs, nowMs - 24 * 3600_000)
       .run();
   }
 }
