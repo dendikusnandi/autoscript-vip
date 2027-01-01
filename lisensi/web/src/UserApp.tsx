@@ -13,6 +13,7 @@ import type {
   PublicLicenseResult,
   PublicLicenseStatus,
   PublicSettings,
+  TopupInfo,
 } from "../../src/shared/types";
 import {
   EXPIRY_UNITS,
@@ -51,6 +52,205 @@ interface AccountMeResponse {
 
 interface AuthResponse extends AccountMeResponse {
   ok: true;
+}
+
+interface TopupsResponse {
+  ok: true;
+  balance: number;
+  topups: TopupInfo[];
+}
+
+const TOPUP_PRESETS = [20_000, 50_000, 100_000, 200_000];
+
+function TopupPanel({
+  methods,
+  onDone,
+}: {
+  methods: PaymentMethodInfo[];
+  onDone: (message: string) => void;
+}) {
+  const [balance, setBalance] = useState<number | null>(null);
+  const [topups, setTopups] = useState<TopupInfo[]>([]);
+  const [amount, setAmount] = useState("50000");
+  const [methodId, setMethodId] = useState<number | "">(
+    methods.find((m) => m.active)?.id ?? "",
+  );
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    try {
+      const res = await api<TopupsResponse>("/api/public/topups");
+      setBalance(res.balance);
+      setTopups(res.topups);
+    } catch {
+      setError("Gagal memuat saldo.");
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setError("");
+    const n = Math.trunc(Number(amount));
+    if (!Number.isFinite(n) || n < 10_000) {
+      setError("Top up minimal Rp10.000.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await api("/api/public/topups", {
+        method: "POST",
+        body: {
+          amount: n,
+          methodId: methodId === "" ? null : methodId,
+          note,
+        },
+      });
+      setNote("");
+      await load();
+      onDone(
+        "Permintaan top up terkirim. Bayar sesuai nominal lewat metode yang dipilih, lalu admin memverifikasi (saldo masuk otomatis).",
+      );
+    } catch (err) {
+      setError(
+        err instanceof ApiRequestError ? err.message : "Gagal mengirim top up.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="topup">
+      <div className="topup__balance">
+        <span className="topup__label">Saldo kamu</span>
+        <strong className="topup__amount">
+          {balance === null ? "…" : formatRupiah(balance)}
+        </strong>
+        <button
+          type="button"
+          className="btn btn--sm btn--ghost"
+          onClick={() => void load()}
+        >
+          <IconRefresh width={14} height={14} /> Muat ulang
+        </button>
+      </div>
+      <form className="form" onSubmit={submit} noValidate>
+        {error ? (
+          <div className="alert alert--error" role="alert">
+            {error}
+          </div>
+        ) : null}
+        <div className="field">
+          <span className="field__label">Nominal top up</span>
+          <div className="choice-grid" role="group" aria-label="Nominal cepat">
+            {TOPUP_PRESETS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                role="radio"
+                aria-checked={Number(amount) === preset}
+                className={`choice${Number(amount) === preset ? " choice--active" : ""}`}
+                onClick={() => setAmount(String(preset))}
+              >
+                <span className="choice__title">{formatRupiah(preset)}</span>
+              </button>
+            ))}
+          </div>
+          <label className="field__label" htmlFor="topup-amount">
+            Nominal lain (Rp)
+          </label>
+          <input
+            id="topup-amount"
+            className="control mono"
+            type="number"
+            min={10_000}
+            step={1000}
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+            disabled={busy}
+            required
+          />
+          <span className="field__hint">Minimal Rp10.000 per top up.</span>
+        </div>
+        <div className="field">
+          <label className="field__label" htmlFor="topup-method">
+            Bayar lewat
+          </label>
+          <select
+            id="topup-method"
+            className="control"
+            value={methodId}
+            onChange={(e) =>
+              setMethodId(e.target.value === "" ? "" : Number(e.target.value))
+            }
+            disabled={busy}
+          >
+            <option value="">Pilih metode…</option>
+            {methods
+              .filter((m) => m.active)
+              .map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name} · {m.type}
+                </option>
+              ))}
+          </select>
+          <span className="field__hint">
+            Transfer sesuai nominal ke metode yang dipilih.
+          </span>
+        </div>
+        <div className="field">
+          <label className="field__label" htmlFor="topup-note">
+            Keterangan (opsional)
+          </label>
+          <input
+            id="topup-note"
+            className="control"
+            placeholder="Contoh: sudah transfer ke QRIS"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            disabled={busy}
+            maxLength={300}
+          />
+        </div>
+        <button
+          type="submit"
+          className="btn btn--primary btn--block"
+          disabled={busy}
+        >
+          {busy ? "Mengirim…" : "Ajukan top up"}
+        </button>
+      </form>
+      {topups.length ? (
+        <div className="topup__history">
+          <h3 className="side-panel__title">Riwayat top up</h3>
+          <div className="preview">
+            {topups.slice(0, 8).map((t) => (
+              <div className="preview__row" key={t.id}>
+                <span className="preview__key">
+                  {formatDate(t.createdAt)}
+                  {t.methodName ? ` · ${t.methodName}` : ""}
+                </span>
+                <span className="preview__val">
+                  {formatRupiah(t.amount)}{" "}
+                  {t.status === "approved"
+                    ? "· masuk"
+                    : t.status === "rejected"
+                      ? "· ditolak"
+                      : "· menunggu admin"}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 type AuthTab = "login" | "register";
@@ -344,6 +544,8 @@ function PaymentPanel({
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [balance, setBalance] = useState<number | null>(null);
+  const [payKind, setPayKind] = useState<"transfer" | "balance">("transfer");
 
   const renewAmount = useMemo(() => {
     if (mode !== "renew") return license.paidAmount;
@@ -370,9 +572,74 @@ function PaymentPanel({
     settings.vipPrices,
   ]);
 
+  useEffect(() => {
+    if (mode !== "renew") return;
+    let alive = true;
+    api<TopupsResponse>("/api/public/topups")
+      .then((res) => {
+        if (alive) setBalance(res.balance);
+      })
+      .catch(() => {
+        if (alive) setBalance(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [mode]);
+
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
+    if (mode === "renew" && payKind === "balance") {
+      if (balance !== null && balance < renewAmount) {
+        setError(
+          `Saldo tidak cukup (${formatRupiah(balance)}). Isi saldo dulu di tab Saldo.`,
+        );
+        return;
+      }
+      if (expiryKind === "duration") {
+        const n = Number(expiryValue);
+        if (!Number.isFinite(n) || n < 1 || !Number.isInteger(n)) {
+          setError("Durasi perpanjangan harus angka bulat minimal 1.");
+          return;
+        }
+      }
+      setBusy(true);
+      try {
+        const res = await api<{
+          ok: true;
+          balance: number;
+          license: PublicLicenseResult;
+        }>("/api/public/vip/pay-balance", {
+          method: "POST",
+          body: {
+            expiry:
+              expiryKind === "lifetime"
+                ? { kind: "lifetime" }
+                : {
+                    kind: "duration",
+                    value: Number(expiryValue),
+                    unit: expiryUnit,
+                  },
+          },
+        });
+        setBalance(res.balance);
+        onDone(
+          expiryKind === "lifetime"
+            ? "Terbayar pakai saldo. Lisensi sekarang Lifetime."
+            : "Terbayar pakai saldo. Masa aktif langsung bertambah tanpa menunggu admin.",
+        );
+      } catch (err) {
+        setError(
+          err instanceof ApiRequestError
+            ? err.message
+            : "Gagal membayar pakai saldo.",
+        );
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     if (!methodId) {
       setError("Pilih metode pembayaran dulu.");
       return;
@@ -445,141 +712,204 @@ function PaymentPanel({
         <strong>{formatRupiah(renewAmount)}</strong>
       </div>
 
-      <PaymentMethodsView methods={active} settings={settings} />
-
-      <form className="form" onSubmit={submit} noValidate>
-        {error ? (
-          <div className="alert alert--error" role="alert">
-            {error}
-          </div>
-        ) : null}
-        {mode === "renew" ? (
-          <div className="field">
-            <span className="field__label" id={`renew-expiry-${license.id}`}>
-              Durasi perpanjangan
-            </span>
-            <div
-              className="choice-grid"
-              role="radiogroup"
-              aria-labelledby={`renew-expiry-${license.id}`}
+      {mode === "renew" && balance !== null ? (
+        <div className="field">
+          <span className="field__label">Cara bayar</span>
+          <div
+            className="choice-grid"
+            role="radiogroup"
+            aria-label="Cara bayar"
+          >
+            <button
+              type="button"
+              role="radio"
+              aria-checked={payKind === "transfer"}
+              className={`choice${payKind === "transfer" ? " choice--active" : ""}`}
+              onClick={() => setPayKind("transfer")}
+              disabled={busy}
             >
-              <button
-                type="button"
-                role="radio"
-                aria-checked={expiryKind === "duration"}
-                className={`choice${expiryKind === "duration" ? " choice--active" : ""}`}
-                onClick={() => setExpiryKind("duration")}
-                disabled={busy}
-              >
-                <span className="choice__title">Custom</span>
-                <span className="choice__desc">Pilih angka + satuan waktu</span>
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={expiryKind === "lifetime"}
-                className={`choice${expiryKind === "lifetime" ? " choice--active" : ""}`}
-                onClick={() => setExpiryKind("lifetime")}
-                disabled={busy}
-              >
-                <span className="choice__title">Lifetime</span>
-                <span className="choice__desc">
-                  Seumur hidup, tidak expired
-                </span>
-              </button>
-            </div>
-            {expiryKind === "duration" ? (
-              <div className="expiry-row">
-                <label
-                  htmlFor={`renew-value-${license.id}`}
-                  className="sr-only"
-                >
-                  Durasi perpanjangan
-                </label>
-                <input
-                  id={`renew-value-${license.id}`}
-                  className="control mono"
-                  type="number"
-                  min={1}
-                  max={9999}
-                  step={1}
-                  inputMode="numeric"
-                  value={expiryValue}
-                  onChange={(e) => setExpiryValue(e.target.value)}
-                  disabled={busy}
-                />
-                <label htmlFor={`renew-unit-${license.id}`} className="sr-only">
-                  Satuan waktu
-                </label>
-                <select
-                  id={`renew-unit-${license.id}`}
-                  className="control"
-                  value={expiryUnit}
-                  onChange={(e) => setExpiryUnit(e.target.value as ExpiryUnit)}
-                  disabled={busy}
-                >
-                  {EXPIRY_UNITS.map((u) => (
-                    <option key={u} value={u}>
-                      {EXPIRY_UNIT_LABELS[u]}
-                    </option>
-                  ))}
-                </select>
+              <span className="choice__title">Transfer</span>
+              <span className="choice__desc">
+                QRIS / e-wallet / bank, verifikasi admin
+              </span>
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={payKind === "balance"}
+              className={`choice${payKind === "balance" ? " choice--active" : ""}`}
+              onClick={() => setPayKind("balance")}
+              disabled={busy}
+            >
+              <span className="choice__title">Saldo</span>
+              <span className="choice__desc">
+                Langsung aktif · saldo kamu {formatRupiah(balance)}
+              </span>
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {mode === "renew" && payKind === "balance" ? (
+        <div className="alert alert--info" role="status">
+          Perpanjangan dipotong langsung dari saldo dan aktif seketika. Saldo
+          belum cukup? Buka tab <strong>Saldo</strong> di bagian akun untuk top
+          up.
+        </div>
+      ) : (
+        <>
+          <PaymentMethodsView methods={active} settings={settings} />
+
+          <form className="form" onSubmit={submit} noValidate>
+            {error ? (
+              <div className="alert alert--error" role="alert">
+                {error}
               </div>
             ) : null}
-          </div>
-        ) : null}
+            {mode === "renew" ? (
+              <div className="field">
+                <span
+                  className="field__label"
+                  id={`renew-expiry-${license.id}`}
+                >
+                  Durasi perpanjangan
+                </span>
+                <div
+                  className="choice-grid"
+                  role="radiogroup"
+                  aria-labelledby={`renew-expiry-${license.id}`}
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={expiryKind === "duration"}
+                    className={`choice${expiryKind === "duration" ? " choice--active" : ""}`}
+                    onClick={() => setExpiryKind("duration")}
+                    disabled={busy}
+                  >
+                    <span className="choice__title">Custom</span>
+                    <span className="choice__desc">
+                      Pilih angka + satuan waktu
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={expiryKind === "lifetime"}
+                    className={`choice${expiryKind === "lifetime" ? " choice--active" : ""}`}
+                    onClick={() => setExpiryKind("lifetime")}
+                    disabled={busy}
+                  >
+                    <span className="choice__title">Lifetime</span>
+                    <span className="choice__desc">
+                      Seumur hidup, tidak expired
+                    </span>
+                  </button>
+                </div>
+                {expiryKind === "duration" ? (
+                  <div className="expiry-row">
+                    <label
+                      htmlFor={`renew-value-${license.id}`}
+                      className="sr-only"
+                    >
+                      Durasi perpanjangan
+                    </label>
+                    <input
+                      id={`renew-value-${license.id}`}
+                      className="control mono"
+                      type="number"
+                      min={1}
+                      max={9999}
+                      step={1}
+                      inputMode="numeric"
+                      value={expiryValue}
+                      onChange={(e) => setExpiryValue(e.target.value)}
+                      disabled={busy}
+                    />
+                    <label
+                      htmlFor={`renew-unit-${license.id}`}
+                      className="sr-only"
+                    >
+                      Satuan waktu
+                    </label>
+                    <select
+                      id={`renew-unit-${license.id}`}
+                      className="control"
+                      value={expiryUnit}
+                      onChange={(e) =>
+                        setExpiryUnit(e.target.value as ExpiryUnit)
+                      }
+                      disabled={busy}
+                    >
+                      {EXPIRY_UNITS.map((u) => (
+                        <option key={u} value={u}>
+                          {EXPIRY_UNIT_LABELS[u]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
 
-        <div className="field">
-          <label className="field__label" htmlFor={`pay-method-${license.id}`}>
-            Metode yang kamu pakai
-          </label>
-          <select
-            id={`pay-method-${license.id}`}
-            className="control"
-            value={methodId}
-            onChange={(e) => setMethodId(e.target.value)}
-            disabled={busy}
-            required
-          >
-            <option value="">Pilih metode…</option>
-            {active.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.type === "qris"
-                  ? "QRIS"
-                  : m.type === "bank"
-                    ? "Bank"
-                    : "E-Wallet"}{" "}
-                · {m.name}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="field">
-          <label className="field__label" htmlFor={`pay-ref-${license.id}`}>
-            Keterangan pembayaran (opsional)
-          </label>
-          <input
-            id={`pay-ref-${license.id}`}
-            className="control"
-            placeholder="Contoh: DANA 0812xxxx a.n nama kamu"
-            value={paymentRef}
-            maxLength={300}
-            onChange={(e) => setPaymentRef(e.target.value)}
-            disabled={busy}
-          />
-          <span className="field__hint">
-            Tulis nama pengirim / jam transfer agar admin mudah mencocokkan
-            pembayaran.
-          </span>
-        </div>
-        <button type="submit" className="btn btn--primary" disabled={busy}>
-          {busy
-            ? "Mengirim…"
-            : mode === "renew"
-              ? "Kirim permintaan perpanjangan"
-              : "Saya sudah bayar"}
-        </button>
-      </form>
+            <div className="field">
+              <label
+                className="field__label"
+                htmlFor={`pay-method-${license.id}`}
+              >
+                Metode yang kamu pakai
+              </label>
+              <select
+                id={`pay-method-${license.id}`}
+                className="control"
+                value={methodId}
+                onChange={(e) => setMethodId(e.target.value)}
+                disabled={busy}
+                required
+              >
+                <option value="">Pilih metode…</option>
+                {active.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.type === "qris"
+                      ? "QRIS"
+                      : m.type === "bank"
+                        ? "Bank"
+                        : "E-Wallet"}{" "}
+                    · {m.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label className="field__label" htmlFor={`pay-ref-${license.id}`}>
+                Keterangan pembayaran (opsional)
+              </label>
+              <input
+                id={`pay-ref-${license.id}`}
+                className="control"
+                placeholder="Contoh: DANA 0812xxxx a.n nama kamu"
+                value={paymentRef}
+                maxLength={300}
+                onChange={(e) => setPaymentRef(e.target.value)}
+                disabled={busy}
+              />
+              <span className="field__hint">
+                Tulis nama pengirim / jam transfer agar admin mudah mencocokkan
+                pembayaran.
+              </span>
+            </div>
+            <button type="submit" className="btn btn--primary" disabled={busy}>
+              {busy
+                ? "Mengirim…"
+                : mode === "renew" && payKind === "balance"
+                  ? "Bayar pakai saldo"
+                  : mode === "renew"
+                    ? "Kirim permintaan perpanjangan"
+                    : "Saya sudah bayar"}
+            </button>
+          </form>
+        </>
+      )}
     </div>
   );
 }
@@ -657,6 +987,14 @@ export function UserApp({ meta }: { meta: MetaResponse }) {
 
   useEffect(() => {
     if (meta.account) void refreshMe();
+  }, [meta.account, refreshMe]);
+
+  // Status lisensi disegarkan otomatis tiap 30 detik supaya perubahan dari
+  // admin (masa aktif, paket, persetujuan pembayaran) tampil realtime.
+  useEffect(() => {
+    if (!meta.account) return;
+    const t = setInterval(() => void refreshMe(), 30_000);
+    return () => clearInterval(t);
   }, [meta.account, refreshMe]);
 
   const vipPricePreview = useMemo(() => {
@@ -1864,6 +2202,34 @@ export function UserApp({ meta }: { meta: MetaResponse }) {
                 })}
               </div>
             )}
+          </section>
+        ) : null}
+
+        {account ? (
+          <section
+            id="saldo"
+            className="card section-card"
+            aria-labelledby="saldo-title"
+          >
+            <div className="card__head">
+              <div>
+                <span className="section-tag">Akun</span>
+                <h2 className="card__title" id="saldo-title">
+                  Saldo &amp; top up
+                </h2>
+                <p className="card__sub">
+                  Isi saldo sekali, lalu perpanjang lisensi VIP kapan saja tanpa
+                  menunggu verifikasi admin.
+                </p>
+              </div>
+            </div>
+            <TopupPanel
+              methods={paymentMethods}
+              onDone={(message) => {
+                setNotice(message);
+                void refreshMe();
+              }}
+            />
           </section>
         ) : null}
 

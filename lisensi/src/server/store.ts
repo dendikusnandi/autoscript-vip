@@ -21,6 +21,7 @@ import type {
   PaymentMethodInfo,
   PublicSettings,
   SubdomainMode,
+  TopupInfo,
   VipPricing,
 } from "../shared/types.js";
 import type { Db } from "./db.js";
@@ -88,10 +89,24 @@ interface AccountRow {
   password_hash: string;
   status: string;
   notes: string;
+  balance: number;
   created_at: string;
   updated_at: string;
   license_count?: number;
   active_license_count?: number;
+}
+
+interface TopupRow {
+  id: number;
+  account_id: number;
+  amount: number;
+  method_id: number | null;
+  status: string;
+  note: string;
+  created_at: string;
+  decided_at: string | null;
+  account_username?: string;
+  method_name?: string | null;
 }
 
 interface PaymentMethodRow {
@@ -333,6 +348,7 @@ function mapAccount(row: AccountRow): AccountInfo {
     username: row.username,
     status: row.status === "suspended" ? "suspended" : "active",
     notes: row.notes ?? "",
+    balance: Number(row.balance ?? 0),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -341,6 +357,29 @@ function mapAccount(row: AccountRow): AccountInfo {
   if (row.active_license_count !== undefined)
     account.activeLicenseCount = Number(row.active_license_count);
   return account;
+}
+
+function mapTopup(row: TopupRow): TopupInfo {
+  const status =
+    row.status === "approved" || row.status === "rejected"
+      ? row.status
+      : "pending";
+  const topup: TopupInfo = {
+    id: Number(row.id),
+    accountId: Number(row.account_id),
+    amount: Number(row.amount),
+    methodId:
+      row.method_id === null || row.method_id === undefined
+        ? null
+        : Number(row.method_id),
+    status,
+    note: row.note ?? "",
+    createdAt: row.created_at,
+    decidedAt: row.decided_at ?? null,
+  };
+  if (row.account_username) topup.accountUsername = row.account_username;
+  if (row.method_name) topup.methodName = row.method_name;
+  return topup;
 }
 
 function mapPaymentMethod(row: PaymentMethodRow): PaymentMethodInfo {
@@ -628,7 +667,129 @@ export class Store {
       .prepare("UPDATE licenses SET account_id = NULL WHERE account_id = ?")
       .bind(id)
       .run();
+    await this.db
+      .prepare("DELETE FROM topups WHERE account_id = ?")
+      .bind(id)
+      .run();
     await this.db.prepare("DELETE FROM accounts WHERE id = ?").bind(id).run();
+  }
+
+  async getAccountBalance(accountId: number): Promise<number> {
+    const r = await this.db
+      .prepare("SELECT balance FROM accounts WHERE id = ?")
+      .bind(accountId)
+      .first<{ balance: number }>();
+    return Number(r?.balance ?? 0);
+  }
+
+  async adjustAccountBalance(
+    accountId: number,
+    delta: number,
+  ): Promise<AccountInfo | null> {
+    await this.db
+      .prepare(
+        "UPDATE accounts SET balance = MAX(0, balance + ?), updated_at = ? WHERE id = ?",
+      )
+      .bind(Math.trunc(delta), nowIso(), accountId)
+      .run();
+    return this.getAccountById(accountId);
+  }
+
+  async createTopup(input: {
+    accountId: number;
+    amount: number;
+    methodId: number | null;
+    note?: string;
+  }): Promise<TopupInfo | null> {
+    const ts = nowIso();
+    const res = await this.db
+      .prepare(
+        "INSERT INTO topups (account_id, amount, method_id, status, note, created_at) VALUES (?, ?, ?, 'pending', ?, ?)",
+      )
+      .bind(input.accountId, input.amount, input.methodId, input.note ?? "", ts)
+      .run();
+    return this.getTopupById(Number(res.lastRowId));
+  }
+
+  async getTopupById(id: number): Promise<TopupInfo | null> {
+    const r = await this.db
+      .prepare(
+        `SELECT t.*, a.username AS account_username, pm.name AS method_name
+         FROM topups t LEFT JOIN accounts a ON a.id = t.account_id
+         LEFT JOIN payment_methods pm ON pm.id = t.method_id WHERE t.id = ?`,
+      )
+      .bind(id)
+      .first<TopupRow>();
+    return r ? mapTopup(r) : null;
+  }
+
+  async listTopups(
+    opts?: { accountId?: number; status?: "pending" | "approved" | "rejected" },
+    limit = 100,
+  ): Promise<TopupInfo[]> {
+    const where: string[] = [];
+    const params: (string | number)[] = [];
+    if (opts?.accountId) {
+      where.push("t.account_id = ?");
+      params.push(opts.accountId);
+    }
+    if (opts?.status) {
+      where.push("t.status = ?");
+      params.push(opts.status);
+    }
+    const rows = await this.db
+      .prepare(
+        `SELECT t.*, a.username AS account_username, pm.name AS method_name
+         FROM topups t LEFT JOIN accounts a ON a.id = t.account_id
+         LEFT JOIN payment_methods pm ON pm.id = t.method_id
+         ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+         ORDER BY t.created_at DESC, t.id DESC LIMIT ?`,
+      )
+      .bind(...params, limit)
+      .all<TopupRow>();
+    return rows.map(mapTopup);
+  }
+
+  async decideTopup(
+    id: number,
+    status: "approved" | "rejected",
+  ): Promise<TopupInfo | null> {
+    const current = await this.getTopupById(id);
+    if (!current || current.status !== "pending") return null;
+    await this.db
+      .prepare("UPDATE topups SET status = ?, decided_at = ? WHERE id = ?")
+      .bind(status, nowIso(), id)
+      .run();
+    if (status === "approved") {
+      await this.adjustAccountBalance(current.accountId, current.amount);
+    }
+    return this.getTopupById(id);
+  }
+
+  async payWithBalance(
+    licenseId: number,
+    price: number,
+  ): Promise<
+    | { ok: true; license: LicenseInfo; balance: number }
+    | { ok: false; error: string }
+  > {
+    const lic = await this.getLicenseById(licenseId);
+    if (!lic || !lic.accountId)
+      return { ok: false, error: "Lisensi tidak terhubung ke akun." };
+    if (lic.status === "revoked")
+      return { ok: false, error: "Lisensi dicabut admin." };
+    const bal = await this.getAccountBalance(lic.accountId);
+    if (bal < price)
+      return {
+        ok: false,
+        error: `Saldo tidak cukup. Saldo Rp${bal.toLocaleString("id-ID")}, perlu Rp${price.toLocaleString("id-ID")}. Isi saldo dulu di menu Top up.`,
+      };
+    await this.adjustAccountBalance(lic.accountId, -price);
+    return {
+      ok: true,
+      balance: await this.getAccountBalance(lic.accountId),
+      license: (await this.getLicenseById(licenseId)) as LicenseInfo,
+    };
   }
 
   async listLicensesByAccount(accountId: number): Promise<LicenseInfo[]> {

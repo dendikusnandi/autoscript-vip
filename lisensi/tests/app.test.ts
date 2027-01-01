@@ -2000,3 +2000,196 @@ describe("kunci dekripsi script sekali pakai (30 menit)", () => {
     assert.equal(last, 429);
   });
 });
+
+describe("saldo akun, top up, dan bayar VIP pakai saldo", () => {
+  const h = makeHarness();
+  let accountCookie = "";
+  let accountId = 0;
+  let adminCookie = "";
+  let vipCode = "";
+  let vipId = 0;
+
+  before(async () => {
+    await h.start();
+    accountCookie = await registerAccount(h, "walletuser");
+    const me = await h.req("GET", "/api/public/account/me", {
+      cookie: accountCookie,
+    });
+    accountId = (me.json.account as { id: number }).id;
+    adminCookie = await loginAdmin(h);
+    const created = await h.req("POST", "/api/public/licenses", {
+      cookie: accountCookie,
+      body: {
+        ip: "203.0.113.77",
+        clientName: "Wallet User",
+        plan: "vip",
+        method: "managed",
+        domain: "own.web.id",
+        subdomain: "wallet",
+        expiry: { kind: "duration", value: 1, unit: "months" },
+      },
+    });
+    assert.equal(created.status, 201);
+    vipCode = (created.json.license as PublicLicenseResult).code;
+    vipId = (await h.store.getLicenseByIp("203.0.113.77"))!.id;
+  });
+
+  after(async () => {
+    await h.stop();
+  });
+
+  it("menolak top up di bawah minimal dan di atas batas", async () => {
+    const low = await h.req("POST", "/api/public/topups", {
+      cookie: accountCookie,
+      body: { amount: 5000 },
+    });
+    assert.equal(low.status, 400);
+    const high = await h.req("POST", "/api/public/topups", {
+      cookie: accountCookie,
+      body: { amount: 20_000_000 },
+    });
+    assert.equal(high.status, 400);
+  });
+
+  it("top up pending tidak menambah saldo; disetujui admin baru masuk", async () => {
+    const req = await h.req("POST", "/api/public/topups", {
+      cookie: accountCookie,
+      body: { amount: 50_000, note: "transfer QRIS" },
+    });
+    assert.equal(req.status, 201);
+    const topup = req.json.topup as { id: number; status: string };
+    assert.equal(topup.status, "pending");
+
+    const before = await h.req("GET", "/api/public/topups", {
+      cookie: accountCookie,
+    });
+    assert.equal(before.json.balance, 0);
+
+    const list = await h.req("GET", "/api/admin/topups?status=pending", {
+      host: "admins.test",
+      cookie: adminCookie,
+    });
+    assert.equal(list.status, 200);
+    assert.ok(
+      (list.json.topups as { id: number }[]).some((t) => t.id === topup.id),
+    );
+
+    const approve = await h.req(
+      "POST",
+      `/api/admin/topups/${topup.id}/approve`,
+      { host: "admins.test", cookie: adminCookie },
+    );
+    assert.equal(approve.status, 200);
+    assert.equal((approve.json.topup as { status: string }).status, "approved");
+
+    const again = await h.req("POST", `/api/admin/topups/${topup.id}/approve`, {
+      host: "admins.test",
+      cookie: adminCookie,
+    });
+    assert.equal(again.status, 409, "tidak boleh dobel setujui");
+
+    const after = await h.req("GET", "/api/public/topups", {
+      cookie: accountCookie,
+    });
+    assert.equal(after.json.balance, 50_000);
+  });
+
+  it("top up ditolak tidak menambah saldo", async () => {
+    const req = await h.req("POST", "/api/public/topups", {
+      cookie: accountCookie,
+      body: { amount: 25_000 },
+    });
+    assert.equal(req.status, 201);
+    const id = (req.json.topup as { id: number }).id;
+    const reject = await h.req("POST", `/api/admin/topups/${id}/reject`, {
+      host: "admins.test",
+      cookie: adminCookie,
+    });
+    assert.equal(reject.status, 200);
+    const mine = await h.req("GET", "/api/public/topups", {
+      cookie: accountCookie,
+    });
+    assert.equal(mine.json.balance, 50_000);
+  });
+
+  it("bayar perpanjangan dengan saldo: kurang ditolak, cukup langsung aktif dan saldo berkurang", async () => {
+    // Aktifkan dulu lisensi VIP (belum bayar tidak bisa login).
+    await h.store.updateLicense(vipId, {
+      paid: true,
+      paidAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 86400_000).toISOString(),
+    });
+    const login = await h.req("POST", "/api/public/vip/login", {
+      body: { code: vipCode },
+    });
+    assert.equal(login.status, 200);
+    const vipCookie = login.cookie!;
+
+    // 1 bulan = Rp150.000, saldo cuma 50.000.
+    const poor = await h.req("POST", "/api/public/vip/pay-balance", {
+      cookie: vipCookie,
+      body: { expiry: { kind: "duration", value: 1, unit: "months" } },
+    });
+    assert.equal(poor.status, 400);
+    assert.match(String(poor.json.error), /Saldo tidak cukup/);
+
+    // Admin tambah saldo manual +200.000 → total 250.000.
+    const adjust = await h.req(
+      "POST",
+      `/api/admin/accounts/${accountId}/balance`,
+      {
+        host: "admins.test",
+        cookie: adminCookie,
+        body: { delta: 200_000 },
+      },
+    );
+    assert.equal(adjust.status, 200);
+    assert.equal((adjust.json.account as { balance: number }).balance, 250_000);
+
+    const before = (await h.store.getLicenseById(vipId))!;
+    const beforeEnd = Date.parse(before.expiresAt!);
+    const paid = await h.req("POST", "/api/public/vip/pay-balance", {
+      cookie: vipCookie,
+      body: { expiry: { kind: "duration", value: 1, unit: "months" } },
+    });
+    assert.equal(paid.status, 200);
+    const paidBalance = Number(paid.json.balance);
+    assert.ok(paidBalance < 250_000, "saldo harus berkurang");
+    assert.ok(
+      (await h.store.getAccountBalance(accountId)) === paidBalance,
+      "saldo tersimpan sama dengan respons",
+    );
+    const after = (await h.store.getLicenseById(vipId))!;
+    assert.ok(
+      Date.parse(after.expiresAt!) > beforeEnd + 27 * 86400_000,
+      "masa aktif harus bertambah 1 bulan",
+    );
+  });
+
+  it("bayar Lifetime pakai saldo mengubah lisensi jadi lifetime", async () => {
+    const balanceBefore = await h.store.getAccountBalance(accountId);
+    await h.req("POST", `/api/admin/accounts/${accountId}/balance`, {
+      host: "admins.test",
+      cookie: adminCookie,
+      body: { delta: 2_000_000 },
+    });
+    const login = await h.req("POST", "/api/public/vip/login", {
+      body: { code: vipCode },
+    });
+    const vipCookie = login.cookie!;
+    const paid = await h.req("POST", "/api/public/vip/pay-balance", {
+      cookie: vipCookie,
+      body: { expiry: { kind: "lifetime" } },
+    });
+    assert.equal(paid.status, 200);
+    const afterBalance = Number(paid.json.balance);
+    assert.ok(
+      afterBalance < balanceBefore + 2_000_000,
+      "saldo harus terpotong harga Lifetime",
+    );
+    assert.equal(afterBalance, await h.store.getAccountBalance(accountId));
+    const lic = (await h.store.getLicenseById(vipId))!;
+    assert.equal(lic.lifetime, true);
+    assert.equal(lic.expiresAt, null);
+  });
+});

@@ -35,10 +35,24 @@ export interface AccountInfo {
   username: string;
   status: AccountStatus;
   notes: string;
+  balance: number;
   createdAt: string;
   updatedAt: string;
   licenseCount?: number;
   activeLicenseCount?: number;
+}
+
+export interface TopupInfo {
+  id: number;
+  accountId: number;
+  accountUsername?: string;
+  amount: number;
+  methodId: number | null;
+  methodName?: string;
+  status: "pending" | "approved" | "rejected";
+  note: string;
+  createdAt: string;
+  decidedAt: string | null;
 }
 
 export interface RenewalRequest {

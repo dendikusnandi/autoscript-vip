@@ -9,6 +9,7 @@ import type {
   LicenseInfo,
   PaymentMethodInfo,
   PublicSettings,
+  TopupInfo,
 } from "../../src/shared/types";
 import {
   EXPIRY_UNITS,
@@ -20,8 +21,13 @@ import {
   type PaymentMethodType,
 } from "../../src/shared/validation";
 import { ApiRequestError, api, formatDate } from "./api";
+
+function formatRupiah(amount: number): string {
+  return `Rp${Math.round(amount).toLocaleString("id-ID")}`;
+}
 import {
   IconActivity,
+  IconCheck,
   IconEdit,
   IconGlobe,
   IconLock,
@@ -40,6 +46,7 @@ type Tab =
   | "overview"
   | "licenses"
   | "accounts"
+  | "topups"
   | "payments"
   | "domains"
   | "settings"
@@ -129,6 +136,86 @@ function expiryPayload(form: LicenseForm): ExpiryInput {
   };
 }
 
+function BalanceAdjustForm({
+  accounts,
+  onDone,
+  onError,
+}: {
+  accounts: AccountInfo[];
+  onDone: () => Promise<void> | void;
+  onError: (message: string) => void;
+}) {
+  const [accountId, setAccountId] = useState("");
+  const [delta, setDelta] = useState("50000");
+  const [busy, setBusy] = useState(false);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    const id = Number(accountId);
+    const d = Math.trunc(Number(delta));
+    if (!Number.isInteger(id) || id <= 0) {
+      onError("Pilih akun dulu.");
+      return;
+    }
+    if (!Number.isFinite(d) || d === 0) {
+      onError("Isi perubahan saldo, misal 50000 atau -20000.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await api(`/api/admin/accounts/${id}/balance`, {
+        method: "POST",
+        body: { delta: d },
+      });
+      await onDone();
+    } catch (err) {
+      onError(
+        err instanceof ApiRequestError ? err.message : "Gagal mengubah saldo.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form
+      className="lookup__row"
+      onSubmit={submit}
+      style={{ flexWrap: "wrap", gap: 12 }}
+    >
+      <select
+        className="control"
+        aria-label="Pilih akun"
+        value={accountId}
+        onChange={(e) => setAccountId(e.target.value)}
+        disabled={busy}
+        style={{ minWidth: 220 }}
+      >
+        <option value="">Pilih akun…</option>
+        {accounts.map((a) => (
+          <option key={a.id} value={a.id}>
+            {a.username} · saldo {formatRupiah(a.balance ?? 0)}
+          </option>
+        ))}
+      </select>
+      <input
+        className="control mono"
+        type="number"
+        step={1000}
+        aria-label="Perubahan saldo"
+        placeholder="50000 atau -20000"
+        value={delta}
+        onChange={(e) => setDelta(e.target.value)}
+        disabled={busy}
+        style={{ maxWidth: 200 }}
+      />
+      <button type="submit" className="btn btn--primary" disabled={busy}>
+        {busy ? "Menyimpan…" : "Simpan"}
+      </button>
+    </form>
+  );
+}
+
 function PlanBadge({ lic }: { lic: LicenseInfo }) {
   return lic.plan === "vip" ? (
     <span className="badge badge--ok">VIP</span>
@@ -180,6 +267,7 @@ export function AdminApp({
 }) {
   const [auth, setAuth] = useState<"checking" | "login" | "authed">("checking");
   const [tab, setTab] = useState<Tab>("overview");
+  const [topups, setTopups] = useState<TopupInfo[]>([]);
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loginBusy, setLoginBusy] = useState(false);
@@ -562,6 +650,27 @@ export function AdminApp({
     },
     [accountQ],
   );
+
+  const loadTopups = useCallback(async () => {
+    const res = await api<{ ok: true; topups: TopupInfo[] }>(
+      "/api/admin/topups",
+    );
+    setTopups(res.topups);
+  }, []);
+
+  async function decideTopup(id: number, decision: "approve" | "reject") {
+    try {
+      await api(`/api/admin/topups/${id}/${decision}`, { method: "POST" });
+      await loadTopups();
+      show(
+        decision === "approve"
+          ? "Top up disetujui, saldo sudah masuk."
+          : "Top up ditolak.",
+      );
+    } catch (err) {
+      handleAuthError(err);
+    }
+  }
 
   function openCreateAccount() {
     setAccountForm({ username: "", password: "", notes: "", status: "active" });
@@ -1174,6 +1283,23 @@ export function AdminApp({
             }}
           >
             <IconShield width={16} height={16} /> Akun
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "topups"}
+            className="tab"
+            onClick={() => {
+              setTab("topups");
+              loadTopups().catch(handleAuthError);
+            }}
+          >
+            <IconActivity width={16} height={16} /> Top up
+            {topups.filter((t) => t.status === "pending").length ? (
+              <span className="badge badge--warn">
+                {topups.filter((t) => t.status === "pending").length}
+              </span>
+            ) : null}
           </button>
           <button
             type="button"
@@ -1857,6 +1983,7 @@ export function AdminApp({
                         <th>Nama klien</th>
                         <th>Status</th>
                         <th>Lisensi</th>
+                        <th>Saldo</th>
                         <th>Catatan</th>
                         <th>Dibuat</th>
                         <th style={{ textAlign: "right" }}>Aksi</th>
@@ -1883,6 +2010,9 @@ export function AdminApp({
                               {" "}
                               · {a.activeLicenseCount ?? 0} aktif
                             </span>
+                          </td>
+                          <td data-label="Saldo" className="num">
+                            {formatRupiah(a.balance ?? 0)}
                           </td>
                           <td data-label="Catatan">
                             <span className="cell-sub">{a.notes || "—"}</span>
@@ -1914,6 +2044,118 @@ export function AdminApp({
                   </table>
                 </div>
               )}
+            </div>
+          </div>
+        ) : null}
+
+        {tab === "topups" ? (
+          <div style={{ display: "grid", gap: 24 }}>
+            <div className="card">
+              <div className="card__head">
+                <div>
+                  <h2 className="card__title">Permintaan top up</h2>
+                  <p className="card__sub">
+                    Setujui setelah transfer diterima; saldo masuk otomatis ke
+                    akun dan bisa dipakai perpanjang VIP.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  onClick={() => void loadTopups()}
+                >
+                  <IconRefresh width={14} height={14} /> Muat ulang
+                </button>
+              </div>
+              {topups.length === 0 ? (
+                <div className="empty">
+                  <strong>Belum ada permintaan top up</strong>
+                  <span>Permintaan dari web user muncul di sini.</span>
+                </div>
+              ) : (
+                <div className="table-wrap">
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th>Waktu</th>
+                        <th>Akun</th>
+                        <th>Nominal</th>
+                        <th>Metode</th>
+                        <th>Status</th>
+                        <th>Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {topups.map((t) => (
+                        <tr key={t.id}>
+                          <td data-label="Waktu">{formatDate(t.createdAt)}</td>
+                          <td data-label="Akun">
+                            {t.accountUsername ?? `akun #${t.accountId}`}
+                          </td>
+                          <td data-label="Nominal" className="num">
+                            {formatRupiah(t.amount)}
+                          </td>
+                          <td data-label="Metode">{t.methodName ?? "—"}</td>
+                          <td data-label="Status">
+                            {t.status === "approved"
+                              ? "Masuk"
+                              : t.status === "rejected"
+                                ? "Ditolak"
+                                : "Menunggu"}
+                          </td>
+                          <td data-label="Aksi">
+                            {t.status === "pending" ? (
+                              <div style={{ display: "flex", gap: 8 }}>
+                                <button
+                                  type="button"
+                                  className="btn btn--sm btn--primary"
+                                  onClick={() =>
+                                    void decideTopup(t.id, "approve")
+                                  }
+                                >
+                                  <IconCheck width={14} height={14} /> Setujui
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn--sm btn--ghost"
+                                  onClick={() =>
+                                    void decideTopup(t.id, "reject")
+                                  }
+                                >
+                                  Tolak
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="cell-sub">
+                                {t.decidedAt ? formatDate(t.decidedAt) : ""}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+            <div className="card">
+              <div className="card__head">
+                <div>
+                  <h2 className="card__title">Ubah saldo manual</h2>
+                  <p className="card__sub">
+                    Tambah atau kurangi saldo akun langsung (misal bonus atau
+                    koreksi). Pakai angka minus untuk mengurangi.
+                  </p>
+                </div>
+              </div>
+              <BalanceAdjustForm
+                accounts={accounts ?? []}
+                onDone={async () => {
+                  await loadAccounts(accountQ).catch(handleAuthError);
+                  show("Saldo akun diperbarui.");
+                }}
+                onError={(m) => show(m)}
+              />
             </div>
           </div>
         ) : null}

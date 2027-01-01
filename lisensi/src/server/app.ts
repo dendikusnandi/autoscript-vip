@@ -84,7 +84,7 @@ const VIP_SESSION_DAYS = 30;
 const RATE = {
   public: { limit: 10, windowMs: 10 * 60_000 },
   status: { limit: 30, windowMs: 60_000 },
-  setup: { limit: 30, windowMs: 60_000 },
+  setup: { limit: 240, windowMs: 60_000 },
   login: { limit: 10, windowMs: 10 * 60_000 },
   vip: { limit: 10, windowMs: 10 * 60_000 },
   account: { limit: 20, windowMs: 10 * 60_000 },
@@ -1045,6 +1045,144 @@ route(
     return json(200, {
       ok: true,
       license: await buildPublicStatus(deps, updated ?? lic),
+    });
+  },
+);
+
+// ---------- Saldo & top-up (pembayaran pakai saldo akun) ----------
+route(
+  "GET",
+  /^\/api\/public\/topups$/,
+  "user",
+  async ({ deps, request, auth }) => {
+    const account = await accountFromRequest(request, deps, auth);
+    if (!account) return fail(401, "Masuk dulu ke akun Anda.");
+    return json(200, {
+      ok: true,
+      balance: account.balance,
+      topups: await deps.store.listTopups({ accountId: account.id }),
+    });
+  },
+);
+
+route(
+  "POST",
+  /^\/api\/public\/topups$/,
+  "user",
+  async ({ deps, ip, body, request, auth }) => {
+    const { store } = deps;
+    if (!(await store.takeRateLimit(`topup:${ip}`, 10, 10 * 60_000))) {
+      return fail(429, "Terlalu banyak permintaan. Coba lagi sebentar.");
+    }
+    const account = await accountFromRequest(request, deps, auth);
+    if (!account) return fail(401, "Masuk dulu ke akun Anda.");
+    const amount = Math.trunc(Number(body.amount));
+    if (!Number.isFinite(amount) || amount < 10_000) {
+      return fail(400, "Top up minimal Rp10.000.", "amount");
+    }
+    if (amount > 10_000_000) {
+      return fail(400, "Top up maksimal Rp10.000.000 sekali isi.", "amount");
+    }
+    const methodId =
+      typeof body.methodId === "number" && Number.isInteger(body.methodId)
+        ? body.methodId
+        : null;
+    const note =
+      typeof body.note === "string" ? body.note.trim().slice(0, 300) : "";
+    const topup = await store.createTopup({
+      accountId: account.id,
+      amount,
+      methodId,
+      note,
+    });
+    await store.logEvent(
+      "topup_requested",
+      `Top up ${formatRupiah(amount)} diminta akun #${account.id} (${topup?.status ?? "?"})`,
+    );
+    return json(201, { ok: true, topup });
+  },
+);
+
+route(
+  "POST",
+  /^\/api\/public\/vip\/pay-balance$/,
+  "user",
+  async ({ deps, ip, body, request, auth }) => {
+    const { store } = deps;
+    if (!(await store.takeRateLimit(`paybal:${ip}`, 10, 60_000))) {
+      return fail(429, "Terlalu banyak percobaan. Coba lagi sebentar.");
+    }
+    const id = await vipLicenseId(
+      request.headers.get("cookie") ?? undefined,
+      auth,
+    );
+    if (!id)
+      return fail(401, "Sesi VIP berakhir. Masuk lagi dengan kode lisensi.");
+    const lic = await store.getLicenseById(id);
+    if (!lic || lic.plan !== "vip" || lic.status === "revoked") {
+      return fail(401, "Sesi VIP tidak valid.");
+    }
+    if (!lic.accountId) {
+      return fail(
+        400,
+        "Lisensi ini tidak terhubung ke akun. Gunakan pembayaran biasa.",
+      );
+    }
+    const expiryParsed = parseExpiryInput(body.expiry);
+    if (!expiryParsed.ok) return fail(400, expiryParsed.error, "expiry");
+    if (!expiryParsed.value) {
+      return fail(400, "Pilih durasi perpanjangan atau Lifetime.", "expiry");
+    }
+    const settings = await store.getPublicSettings();
+    const price = computeVipPrice(
+      expiryParsed.value,
+      settings.vipPrices.prices,
+      settings.vipPrices.lifetime,
+    );
+    const result = await store.payWithBalance(lic.id, price);
+    if (!result.ok) return fail(400, result.error);
+    const licAfter = result.license;
+    let updated = licAfter;
+    if (expiryParsed.value.kind === "lifetime") {
+      updated =
+        (await store.updateLicense(lic.id, {
+          lifetime: true,
+          expiresAt: null,
+          expiryValue: null,
+          expiryUnit: null,
+        })) ?? licAfter;
+    } else {
+      const now = new Date();
+      const currentEnd =
+        !licAfter.lifetime && licAfter.expiresAt
+          ? Date.parse(licAfter.expiresAt)
+          : NaN;
+      const base =
+        Number.isFinite(currentEnd) && currentEnd > now.getTime()
+          ? new Date(currentEnd)
+          : now;
+      const next = addDuration(
+        base,
+        expiryParsed.value.value,
+        expiryParsed.value.unit,
+      );
+      updated =
+        (await store.updateLicense(lic.id, {
+          lifetime: false,
+          expiresAt: next.toISOString(),
+          expiryValue: expiryParsed.value.value,
+          expiryUnit: expiryParsed.value.unit,
+        })) ?? licAfter;
+    }
+    await store.logEvent(
+      "vip_paid_with_balance",
+      `Perpanjangan ${lic.code} dibayar saldo (${formatRupiah(price)}); sisa saldo ${formatRupiah(result.balance)}`,
+      lic.id,
+    );
+    return json(200, {
+      ok: true,
+      balance: result.balance,
+      license: await buildPublicStatus(deps, updated),
     });
   },
 );
@@ -2561,6 +2699,67 @@ route(
       `Admin menghapus akun ${current.username}`,
     );
     return json(200, { ok: true });
+  },
+);
+
+// ---------- Admin: top-up & saldo ----------
+route("GET", /^\/api\/admin\/topups$/, "admin-auth", async ({ deps, url }) => {
+  const statusParam = url.searchParams.get("status");
+  const status =
+    statusParam === "pending" ||
+    statusParam === "approved" ||
+    statusParam === "rejected"
+      ? statusParam
+      : undefined;
+  return json(200, {
+    ok: true,
+    topups: await deps.store.listTopups({ status }),
+  });
+});
+
+route(
+  "POST",
+  /^\/api\/admin\/topups\/(\d+)\/(approve|reject)$/,
+  "admin-auth",
+  async ({ deps, params }) => {
+    const { store } = deps;
+    const id = Number(params[0]);
+    const decision = params[1] === "approve" ? "approved" : "rejected";
+    const current = Number.isInteger(id) ? await store.getTopupById(id) : null;
+    if (!current) return fail(404, "Permintaan top up tidak ditemukan.");
+    if (current.status !== "pending") {
+      return fail(409, "Permintaan top up ini sudah diputus.");
+    }
+    const updated = await store.decideTopup(id, decision);
+    await store.logEvent(
+      decision === "approved" ? "topup_approved" : "topup_rejected",
+      `Admin ${decision === "approved" ? "menyetujui" : "menolak"} top up ${formatRupiah(current.amount)} dari ${current.accountUsername ?? `akun #${current.accountId}`}`,
+    );
+    return json(200, { ok: true, topup: updated });
+  },
+);
+
+route(
+  "POST",
+  /^\/api\/admin\/accounts\/(\d+)\/balance$/,
+  "admin-auth",
+  async ({ deps, params, body }) => {
+    const { store } = deps;
+    const id = Number(params[0]);
+    const current = Number.isInteger(id)
+      ? await store.getAccountById(id)
+      : null;
+    if (!current) return fail(404, "Akun tidak ditemukan.");
+    const delta = Math.trunc(Number(body.delta));
+    if (!Number.isFinite(delta) || delta === 0) {
+      return fail(400, "Isi perubahan saldo (bisa minus).", "delta");
+    }
+    const account = await store.adjustAccountBalance(id, delta);
+    await store.logEvent(
+      "account_balance_adjusted",
+      `Admin mengubah saldo ${current.username}: ${delta >= 0 ? "+" : ""}${formatRupiah(delta)} (sekarang ${formatRupiah(account?.balance ?? 0)})`,
+    );
+    return json(200, { ok: true, account });
   },
 );
 
