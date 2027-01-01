@@ -1,18 +1,20 @@
-import { useCallback, useEffect, useState } from 'react';
-import type { MetaResponse } from '../../src/shared/types';
-import { AdminApp } from './AdminApp';
-import { UserApp } from './UserApp';
-import { api } from './api';
+import { useCallback, useEffect, useState } from "react";
+import type { MetaResponse } from "../../src/shared/types";
+import { AdminApp } from "./AdminApp";
+import { UserApp } from "./UserApp";
+import { api } from "./api";
 
 export function App() {
   const [meta, setMeta] = useState<MetaResponse | null>(null);
-  const [error, setError] = useState('');
+  const [error, setError] = useState("");
 
   const load = useCallback(() => {
-    setError('');
-    api<MetaResponse & { ok: true }>('/api/meta')
+    setError("");
+    api<MetaResponse & { ok: true }>("/api/meta")
       .then((res) => setMeta(res))
-      .catch((err: unknown) => setError(err instanceof Error ? err.message : 'Gagal memuat halaman.'));
+      .catch((err: unknown) =>
+        setError(err instanceof Error ? err.message : "Gagal memuat halaman."),
+      );
   }, []);
 
   useEffect(load, [load]);
@@ -42,10 +44,19 @@ export function App() {
           <div className="skeleton-row" style={{ width: 200, height: 40 }} />
         </div>
         <div className="hero">
-          <div style={{ display: 'grid', gap: 12 }}>
-            <div className="skeleton-row" style={{ width: '70%', height: 44 }} />
-            <div className="skeleton-row" style={{ width: '90%', height: 20 }} />
-            <div className="skeleton-row" style={{ width: '80%', height: 20 }} />
+          <div style={{ display: "grid", gap: 12 }}>
+            <div
+              className="skeleton-row"
+              style={{ width: "70%", height: 44 }}
+            />
+            <div
+              className="skeleton-row"
+              style={{ width: "90%", height: 20 }}
+            />
+            <div
+              className="skeleton-row"
+              style={{ width: "80%", height: 20 }}
+            />
           </div>
           <div className="skeleton-row" style={{ height: 360 }} />
         </div>
@@ -53,7 +64,7 @@ export function App() {
     );
   }
 
-  if (meta.mode === 'admin') {
+  if (meta.mode === "admin") {
     return <AdminApp initialSettings={meta.settings} />;
   }
 
@@ -61,8 +72,8 @@ export function App() {
     return (
       <div className="dev-dual">
         <p className="dev-dual__note">
-          Pratinjau lokal: web user dan panel admin ditampilkan di satu alamat. Di produksi keduanya terpisah per
-          host — web user di <code>user.own.web.id</code>, panel admin di <code>admins.own.web.id</code>.
+          Pratinjau lokal: web user dan panel admin ditampilkan di satu alamat.
+          Di produksi keduanya dibuka di alamat yang berbeda.
         </p>
         <section aria-label="Web user">
           <UserApp meta={meta} />

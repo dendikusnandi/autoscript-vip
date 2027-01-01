@@ -2,5 +2,8 @@ __pycache__/
 *.py[cod]
 
 # Sumber plaintext script (master untuk scripts/encrypt-scripts.sh).
-# Yang di-commit ke GitHub hanya hasil enkripsi di enc/.
+# Yang di-commit ke GitHub hanya hasil enkripsi di autoscript-vip/.
 plain/
+
+# Konfigurasi deploy privat (berisi domain panel admin, tidak di-commit).
+lisensi/wrangler.private.toml

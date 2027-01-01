@@ -2,7 +2,7 @@
 # install.sh — pemasang publik AUTOSCRIPT-VIP.
 #
 # Semua script asli (setup.sh + menu/*) tersimpan di GitHub hanya sebagai ciphertext
-# di folder enc/. Pelanggan cukup memasukkan satu kode lisensi dari web lisensi;
+# di folder autoscript-vip/. Pelanggan cukup memasukkan satu kode lisensi dari web lisensi;
 # install.sh meminta kunci dekripsi sekali pakai (berlaku 30 menit, terikat IP VPS)
 # ke server lisensi, mendekripsi script langsung di memori (RAM), lalu menjalankan
 # setup.sh. Tidak ada password/kunci yang pernah ditampilkan atau disimpan di disk.
@@ -15,7 +15,7 @@ set -uo pipefail
 
 LICENSE_API="${LICENSE_API:-https://user.own.web.id}"
 RAW_BASE="${RAW_BASE:-https://raw.githubusercontent.com/dendikusnandi/autoscript-vip/main}"
-ENC_BASE="${ENC_BASE:-$RAW_BASE/enc}"
+ENC_BASE="${ENC_BASE:-$RAW_BASE/autoscript-vip}"
 STATE_FILE="${STATE_FILE:-/etc/xray/license.env}"
 MODE="install"
 

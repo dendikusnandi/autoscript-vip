@@ -19,6 +19,7 @@ import {
   EXPIRY_UNIT_LABELS,
   computeVipPrice,
   isExpiredAt,
+  nsFqdnFor,
   sanitizeClientName,
   validateClientName,
   validateCustomFqdn,
@@ -953,7 +954,7 @@ export function UserApp({ meta }: { meta: MetaResponse }) {
           </div>
         ) : null}
 
-        <section className="hero">
+        <section className="hero hero--intro">
           <div>
             <span className="hero__eyebrow">
               <IconTerminal width={14} height={14} /> autoscript-vip · lisensi
@@ -963,67 +964,323 @@ export function UserApp({ meta }: { meta: MetaResponse }) {
               Lisensi VPS untuk semua menu autoscript-vip.
             </h1>
             <p className="hero__lead">{settings.siteDescription}</p>
+            <div className="hero__actions">
+              <a className="btn btn--primary" href="#gratis">
+                Buat lisensi gratis
+              </a>
+              <a className="btn" href={account ? "#lisensi" : "#masuk"}>
+                {account ? "Lisensi di akun" : "Masuk / daftar akun"}
+              </a>
+              <a className="btn btn--ghost" href="#vip">
+                Paket VIP
+              </a>
+            </div>
+            <div className="hero__stats">
+              <div className="hero__stat">
+                <span className="hero__stat-label">Gratis</span>
+                <strong>
+                  {settings.freeExpiryValue}{" "}
+                  {EXPIRY_UNIT_LABELS[settings.freeExpiryUnit]}
+                </strong>
+              </div>
+              <div className="hero__stat">
+                <span className="hero__stat-label">VIP</span>
+                <strong>Custom · Lifetime</strong>
+              </div>
+              <div className="hero__stat">
+                <span className="hero__stat-label">Pembayaran</span>
+                <strong>
+                  {paymentMethods.filter((m) => m.active).length} metode
+                </strong>
+              </div>
+            </div>
+          </div>
+          <div className="card hero__card">
+            <div className="card__head">
+              <div>
+                <h2 className="card__title">Alur singkat</h2>
+                <p className="card__sub">
+                  Pilih paket, buat lisensi, lalu pasang di VPS.
+                </p>
+              </div>
+            </div>
             <ol className="steps-mini">
               <li>
-                <strong>Gratis</strong> bisa langsung dibuat tanpa login: isi
-                nama klien, IP VPS, subdomain, dan NS (pola{" "}
+                <strong>Gratis</strong> langsung dibuat tanpa login lewat form
+                gratis: isi nama klien, IP VPS, subdomain, dan NS (pola{" "}
                 <span className="mono">ns-&lt;subdomain&gt;</span>).
               </li>
               <li>
-                <strong>VIP</strong> wajib daftar akun dulu. Pilih masa aktif
-                custom atau Lifetime, lalu bayar lewat QRIS, e-wallet, atau
-                transfer bank.
+                <strong>VIP</strong> butuh akun: masuk atau daftar dulu di form
+                akun, pilih masa aktif custom atau Lifetime, lalu bayar.
               </li>
               <li>
-                Saat setup di VPS cukup masukkan <strong>kode lisensi</strong>.
-                IP, masa aktif, dan izin menu diatur dari lisensi ini.
+                Di VPS cukup masukkan <strong>kode lisensi</strong>; IP, masa
+                aktif, dan izin menu mengikuti lisensi itu.
               </li>
             </ol>
+            <div className="row-actions" style={{ marginTop: 16 }}>
+              <a className="btn btn--sm" href="#gratis">
+                Isi form gratis
+              </a>
+              <a className="btn btn--sm btn--ghost" href="#masuk">
+                {account ? "Akun saya" : "Login / daftar"}
+              </a>
+            </div>
+          </div>
+        </section>
+
+        <section
+          id="gratis"
+          className="card section-card"
+          aria-labelledby="gratis-title"
+        >
+          <div className="card__head">
+            <div>
+              <span className="section-tag">Form 1 · Tanpa login</span>
+              <h2 className="card__title" id="gratis-title">
+                Lisensi Gratis
+              </h2>
+              <p className="card__sub">
+                Tanpa login · aktif {settings.freeExpiryValue}{" "}
+                {EXPIRY_UNIT_LABELS[settings.freeExpiryUnit]} · subdomain
+                sendiri
+              </p>
+            </div>
+            <span className="badge badge--ok">Gratis</span>
           </div>
 
-          <div>
-            {account ? (
-              <div className="card">
-                <div className="card__head" style={{ marginBottom: 0 }}>
-                  <div>
-                    <h2 className="card__title">Akun {account.username}</h2>
-                    <p className="card__sub">
-                      Status akun:{" "}
-                      <span className="badge badge--ok">aktif</span> · daftar{" "}
-                      {formatDate(account.createdAt)}
-                    </p>
+          {freeResult ? (
+            <ResultCard
+              result={freeResult}
+              onReset={() => setFreeResult(null)}
+            />
+          ) : !settings.freeEnabled ? (
+            <div className="alert alert--warn" role="status">
+              Paket gratis sedang dinonaktifkan admin. Silakan daftar akun untuk
+              paket VIP.
+            </div>
+          ) : !settings.registrationOpen ? (
+            <div className="alert alert--warn" role="status">
+              Pendaftaran lisensi sedang ditutup. Kamu tetap bisa mengecek
+              lisensi lama dengan IP VPS.
+            </div>
+          ) : (
+            <div className="split">
+              <form className="form" onSubmit={onCreateFree} noValidate>
+                {freeError ? (
+                  <div className="alert alert--error" role="alert">
+                    {freeError}
                   </div>
-                  <button
-                    type="button"
-                    className="btn btn--sm btn--ghost"
-                    onClick={() => void onLogout()}
-                  >
-                    <IconLogout width={14} height={14} /> Keluar
-                  </button>
+                ) : null}
+                <div className="field">
+                  <label className="field__label" htmlFor="free-client">
+                    Nama klien
+                  </label>
+                  <input
+                    id="free-client"
+                    className="control mono"
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    placeholder="dendikusnandi"
+                    value={freeClientName}
+                    onChange={(e) => setFreeClientName(e.target.value)}
+                    disabled={freeBusy}
+                    required
+                  />
+                  <span className="field__hint">
+                    Otomatis huruf kecil tanpa spasi. Contoh: Dendi Kusnandi →{" "}
+                    <span className="mono">
+                      {sanitizeClientName(freeClientName) || "dendikusnandi"}
+                    </span>
+                    .
+                  </span>
                 </div>
-                {authNotice ? (
-                  <div className="alert alert--info" role="status">
-                    {authNotice}
+                <div className="field">
+                  <label className="field__label" htmlFor="free-ip">
+                    IP VPS
+                  </label>
+                  <input
+                    id="free-ip"
+                    className="control mono"
+                    inputMode="decimal"
+                    autoComplete="off"
+                    placeholder="203.0.113.10"
+                    value={freeIp}
+                    onChange={(e) => setFreeIp(e.target.value)}
+                    disabled={freeBusy}
+                    required
+                  />
+                </div>
+                <div className="field">
+                  <label className="field__label" htmlFor="free-fqdn">
+                    Subdomain
+                  </label>
+                  <input
+                    id="free-fqdn"
+                    className="control mono"
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    placeholder="sg.domainanda.com"
+                    value={freeFqdn}
+                    onChange={(e) => setFreeFqdn(e.target.value)}
+                    disabled={freeBusy}
+                    required
+                  />
+                  <span className="field__hint">
+                    Subdomain penuh yang sudah kamu arahkan di Cloudflare.
+                  </span>
+                </div>
+                <div className="field">
+                  <label className="field__label" htmlFor="free-ns">
+                    Nameserver (NS)
+                  </label>
+                  <input
+                    id="free-ns"
+                    className="control mono"
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    placeholder="ns-sg.domainanda.com"
+                    value={freeNs}
+                    onChange={(e) => setFreeNs(e.target.value)}
+                    disabled={freeBusy}
+                  />
+                  <span className="field__hint">
+                    Pola <span className="mono">ns-&lt;subdomain&gt;</span>.
+                    Kosongkan untuk memakai pola otomatis.
+                  </span>
+                </div>
+                <button
+                  type="submit"
+                  className="btn btn--primary btn--block"
+                  disabled={freeBusy}
+                >
+                  {freeBusy ? "Membuat…" : "Buat lisensi gratis"}
+                </button>
+              </form>
+              <aside
+                className="side-panel"
+                aria-label="Ringkasan lisensi gratis"
+              >
+                <h3 className="side-panel__title">Ringkasan</h3>
+                <div className="preview">
+                  <div className="preview__row">
+                    <span className="preview__key">Nama klien</span>
+                    <span className="preview__val mono">
+                      {sanitizeClientName(freeClientName) || "—"}
+                    </span>
                   </div>
-                ) : null}
-                {notice ? (
-                  <div className="alert alert--info" role="status">
-                    {notice}
+                  <div className="preview__row">
+                    <span className="preview__key">IP VPS</span>
+                    <span className="preview__val mono">
+                      {freeIp.trim() || "—"}
+                    </span>
                   </div>
-                ) : null}
+                  <div className="preview__row">
+                    <span className="preview__key">Subdomain</span>
+                    <span className="preview__val mono">
+                      {freeFqdn.trim().toLowerCase() || "—"}
+                    </span>
+                  </div>
+                  <div className="preview__row">
+                    <span className="preview__key">NS SlowDNS</span>
+                    <span className="preview__val mono">
+                      {freeNs.trim().toLowerCase() ||
+                        (freeFqdn.trim() ? nsFqdnFor(freeFqdn) : "—")}
+                    </span>
+                  </div>
+                  <div className="preview__row">
+                    <span className="preview__key">Masa aktif</span>
+                    <span className="preview__val">
+                      {settings.freeExpiryValue}{" "}
+                      {EXPIRY_UNIT_LABELS[settings.freeExpiryUnit]}
+                    </span>
+                  </div>
+                </div>
                 <p className="cell-sub">
-                  Kelola lisensi VIP dan perpanjangan dari sini. Lisensi gratis
-                  juga tercatat di akun bila dibuat saat kamu sedang masuk.
+                  Kode lisensi muncul setelah form dikirim. Simpan kode itu
+                  untuk dipasang di VPS.
                 </p>
+              </aside>
+            </div>
+          )}
+        </section>
+
+        <section
+          id="masuk"
+          className="card section-card"
+          aria-labelledby="masuk-title"
+        >
+          {account ? (
+            <>
+              <div className="card__head">
+                <div>
+                  <span className="section-tag">Akun</span>
+                  <h2 className="card__title" id="masuk-title">
+                    Akun {account.username}
+                  </h2>
+                  <p className="card__sub">
+                    Status akun: <span className="badge badge--ok">aktif</span>{" "}
+                    · daftar {formatDate(account.createdAt)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn--sm btn--ghost"
+                  onClick={() => void onLogout()}
+                >
+                  <IconLogout width={14} height={14} /> Keluar
+                </button>
               </div>
-            ) : (
-              <div className="card">
-                <div className="card__head" style={{ marginBottom: 0 }}>
+              {authNotice ? (
+                <div className="alert alert--info" role="status">
+                  {authNotice}
+                </div>
+              ) : null}
+              {notice ? (
+                <div className="alert alert--info" role="status">
+                  {notice}
+                </div>
+              ) : null}
+              <div className="stats">
+                <div className="stat">
+                  <div className="stat__value">{licenses.length}</div>
+                  <div className="stat__label">Total lisensi</div>
+                </div>
+                <div className="stat">
+                  <div className="stat__value">
+                    {licenses.filter((l) => l.status === "active").length}
+                  </div>
+                  <div className="stat__label">Aktif</div>
+                </div>
+                <div className="stat">
+                  <div className="stat__value">
+                    {
+                      licenses.filter(
+                        (l) =>
+                          l.plan === "vip" && !l.paid && l.status !== "revoked",
+                      ).length
+                    }
+                  </div>
+                  <div className="stat__label">Menunggu bayar</div>
+                </div>
+              </div>
+              <p className="cell-sub">
+                Kelola lisensi VIP dan perpanjangan dari sini. Lisensi gratis
+                juga tercatat di akun bila dibuat saat kamu sedang masuk.
+              </p>
+            </>
+          ) : (
+            <div className="split">
+              <div>
+                <div className="card__head">
                   <div>
-                    <h2 className="card__title">
-                      {authTab === "login"
-                        ? "Masuk ke web lisensi"
-                        : "Daftar akun"}
+                    <span className="section-tag">Form 2 · Akun</span>
+                    <h2 className="card__title" id="masuk-title">
+                      Masuk / Daftar Akun
                     </h2>
                     <p className="card__sub">
                       {authTab === "login"
@@ -1038,7 +1295,7 @@ export function UserApp({ meta }: { meta: MetaResponse }) {
                     type="button"
                     role="tab"
                     aria-selected={authTab === "login"}
-                    className="tab"
+                    className={`tab${authTab === "login" ? " tab--active" : ""}`}
                     onClick={() => {
                       setAuthTab("login");
                       setAuthError("");
@@ -1140,424 +1397,332 @@ export function UserApp({ meta }: { meta: MetaResponse }) {
                   </button>
                 </form>
               </div>
-            )}
-          </div>
+              <aside className="side-panel">
+                <h3 className="side-panel__title">Keuntungan punya akun</h3>
+                <ul className="check-list">
+                  <li>
+                    <IconCheck width={14} height={14} /> Beli paket VIP dengan
+                    masa aktif custom atau Lifetime.
+                  </li>
+                  <li>
+                    <IconCheck width={14} height={14} /> Riwayat lisensi, status
+                    pembayaran, dan perpanjangan di satu tempat.
+                  </li>
+                  <li>
+                    <IconCheck width={14} height={14} /> Bayar lewat QRIS,
+                    e-wallet, atau transfer bank.
+                  </li>
+                </ul>
+                <p className="cell-sub">
+                  Paket gratis tetap bisa dibuat tanpa akun di form atas.
+                </p>
+              </aside>
+            </div>
+          )}
         </section>
 
-        <section className="grid-2" style={{ marginTop: 24 }}>
-          <div className="card">
-            <div className="card__head">
-              <div>
-                <h2 className="card__title">Lisensi Gratis</h2>
-                <p className="card__sub">
-                  Tanpa login · aktif {settings.freeExpiryValue}{" "}
-                  {EXPIRY_UNIT_LABELS[settings.freeExpiryUnit]} · subdomain
-                  sendiri
-                </p>
-              </div>
+        <section
+          id="vip"
+          className="card section-card"
+          aria-labelledby="vip-title"
+        >
+          <div className="card__head">
+            <div>
+              <span className="section-tag">Form 3 · Paket berbayar</span>
+              <h2 className="card__title" id="vip-title">
+                Paket VIP
+              </h2>
+              <p className="card__sub">
+                Wajib punya akun · masa aktif custom atau Lifetime · QRIS,
+                e-wallet, bank
+              </p>
             </div>
+          </div>
+          {!account ? (
+            <div className="alert alert--info" role="status">
+              <span>
+                <strong>Masuk atau daftar dulu</strong> untuk membeli paket VIP.{" "}
+                <a href="#masuk">Buka form login / daftar</a>. Paket gratis
+                tetap bisa dibuat tanpa login di form atas.
+              </span>
+            </div>
+          ) : vipResult && payLicense ? (
+            <PaymentPanel
+              key={`${payLicense.id}-pay`}
+              license={payLicense}
+              mode="pay"
+              settings={settings}
+              methods={paymentMethods}
+              onClose={() => setPayTarget(null)}
+              onDone={(message) => {
+                setPayTarget(null);
+                setNotice(message);
+                void refreshMe();
+              }}
+            />
+          ) : (
+            <form className="form" onSubmit={onCreateVip} noValidate>
+              {vipError ? (
+                <div className="alert alert--error" role="alert">
+                  {vipError}
+                </div>
+              ) : null}
+              <div className="field">
+                <label className="field__label" htmlFor="vip-client">
+                  Nama klien
+                </label>
+                <input
+                  id="vip-client"
+                  className="control mono"
+                  value={vipClientName}
+                  onChange={(e) => setVipClientName(e.target.value)}
+                  disabled={vipBusy}
+                  required
+                />
+              </div>
+              <div className="field">
+                <label className="field__label" htmlFor="vip-ip">
+                  IP VPS
+                </label>
+                <input
+                  id="vip-ip"
+                  className="control mono"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  placeholder="203.0.113.10"
+                  value={vipIp}
+                  onChange={(e) => setVipIp(e.target.value)}
+                  disabled={vipBusy}
+                  required
+                />
+              </div>
 
-            {freeResult ? (
-              <ResultCard
-                result={freeResult}
-                onReset={() => setFreeResult(null)}
-              />
-            ) : !settings.freeEnabled ? (
-              <div className="alert alert--warn" role="status">
-                Paket gratis sedang dinonaktifkan admin. Silakan daftar akun
-                untuk paket VIP.
-              </div>
-            ) : !settings.registrationOpen ? (
-              <div className="alert alert--warn" role="status">
-                Pendaftaran lisensi sedang ditutup. Kamu tetap bisa mengecek
-                lisensi lama dengan IP VPS.
-              </div>
-            ) : (
-              <form className="form" onSubmit={onCreateFree} noValidate>
-                {freeError ? (
-                  <div className="alert alert--error" role="alert">
-                    {freeError}
+              <div className="field">
+                <span className="field__label" id="vip-expiry-label">
+                  Masa aktif
+                </span>
+                <div
+                  className="choice-grid"
+                  role="radiogroup"
+                  aria-labelledby="vip-expiry-label"
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={vipExpiryKind === "duration"}
+                    className={`choice${vipExpiryKind === "duration" ? " choice--active" : ""}`}
+                    onClick={() => setVipExpiryKind("duration")}
+                    disabled={vipBusy}
+                  >
+                    <span className="choice__title">Custom</span>
+                    <span className="choice__desc">
+                      Pilih angka + satuan waktu
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={vipExpiryKind === "lifetime"}
+                    className={`choice${vipExpiryKind === "lifetime" ? " choice--active" : ""}`}
+                    onClick={() => setVipExpiryKind("lifetime")}
+                    disabled={vipBusy}
+                  >
+                    <span className="choice__title">Lifetime</span>
+                    <span className="choice__desc">
+                      Seumur hidup, tidak expired
+                    </span>
+                  </button>
+                </div>
+                {vipExpiryKind === "duration" ? (
+                  <div className="expiry-row">
+                    <label htmlFor="vip-expiry-value" className="sr-only">
+                      Durasi masa aktif
+                    </label>
+                    <input
+                      id="vip-expiry-value"
+                      className="control mono"
+                      type="number"
+                      min={1}
+                      max={9999}
+                      step={1}
+                      inputMode="numeric"
+                      value={vipExpiryValue}
+                      onChange={(e) => setVipExpiryValue(e.target.value)}
+                      disabled={vipBusy}
+                    />
+                    <label htmlFor="vip-expiry-unit" className="sr-only">
+                      Satuan waktu
+                    </label>
+                    <select
+                      id="vip-expiry-unit"
+                      className="control"
+                      value={vipExpiryUnit}
+                      onChange={(e) =>
+                        setVipExpiryUnit(e.target.value as ExpiryUnit)
+                      }
+                      disabled={vipBusy}
+                    >
+                      {EXPIRY_UNITS.map((u) => (
+                        <option key={u} value={u}>
+                          {EXPIRY_UNIT_LABELS[u]}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 ) : null}
-                <div className="field">
-                  <label className="field__label" htmlFor="free-client">
-                    Nama klien
-                  </label>
-                  <input
-                    id="free-client"
-                    className="control mono"
-                    autoComplete="off"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    placeholder="dendikusnandi"
-                    value={freeClientName}
-                    onChange={(e) => setFreeClientName(e.target.value)}
-                    disabled={freeBusy}
-                    required
-                  />
-                  <span className="field__hint">
-                    Otomatis huruf kecil tanpa spasi. Contoh: Dendi Kusnandi →{" "}
-                    <span className="mono">
-                      {sanitizeClientName(freeClientName) || "dendikusnandi"}
-                    </span>
-                    .
-                  </span>
-                </div>
-                <div className="field">
-                  <label className="field__label" htmlFor="free-ip">
-                    IP VPS
-                  </label>
-                  <input
-                    id="free-ip"
-                    className="control mono"
-                    inputMode="decimal"
-                    autoComplete="off"
-                    placeholder="203.0.113.10"
-                    value={freeIp}
-                    onChange={(e) => setFreeIp(e.target.value)}
-                    disabled={freeBusy}
-                    required
-                  />
-                </div>
-                <div className="field">
-                  <label className="field__label" htmlFor="free-fqdn">
-                    Subdomain
-                  </label>
-                  <input
-                    id="free-fqdn"
-                    className="control mono"
-                    autoComplete="off"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    placeholder="sg.domainanda.com"
-                    value={freeFqdn}
-                    onChange={(e) => setFreeFqdn(e.target.value)}
-                    disabled={freeBusy}
-                    required
-                  />
-                  <span className="field__hint">
-                    Subdomain penuh yang sudah kamu arahkan di Cloudflare.
-                  </span>
-                </div>
-                <div className="field">
-                  <label className="field__label" htmlFor="free-ns">
-                    Nameserver (NS)
-                  </label>
-                  <input
-                    id="free-ns"
-                    className="control mono"
-                    autoComplete="off"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    placeholder="ns-sg.domainanda.com"
-                    value={freeNs}
-                    onChange={(e) => setFreeNs(e.target.value)}
-                    disabled={freeBusy}
-                  />
-                  <span className="field__hint">
-                    Pola <span className="mono">ns-&lt;subdomain&gt;</span>.
-                    Kosongkan untuk memakai pola otomatis.
-                  </span>
-                </div>
-                <button
-                  type="submit"
-                  className="btn btn--primary btn--block"
-                  disabled={freeBusy}
-                >
-                  {freeBusy ? "Membuat…" : "Buat lisensi gratis"}
-                </button>
-              </form>
-            )}
-          </div>
-
-          <div className="card">
-            <div className="card__head">
-              <div>
-                <h2 className="card__title">Paket VIP</h2>
-                <p className="card__sub">
-                  Wajib punya akun · masa aktif custom atau Lifetime · QRIS,
-                  e-wallet, bank
-                </p>
-              </div>
-            </div>
-            {!account ? (
-              <div className="alert alert--info" role="status">
-                <span>
-                  <strong>Masuk atau daftar dulu</strong> untuk membeli paket
-                  VIP. Paket gratis di samping tetap bisa dibuat tanpa login.
+                <span className="field__hint">
+                  Total: <strong>{formatRupiah(vipPricePreview)}</strong> (harga
+                  diatur admin)
                 </span>
               </div>
-            ) : vipResult && payLicense ? (
-              <PaymentPanel
-                key={`${payLicense.id}-pay`}
-                license={payLicense}
-                mode="pay"
-                settings={settings}
-                methods={paymentMethods}
-                onClose={() => setPayTarget(null)}
-                onDone={(message) => {
-                  setPayTarget(null);
-                  setNotice(message);
-                  void refreshMe();
-                }}
-              />
-            ) : (
-              <form className="form" onSubmit={onCreateVip} noValidate>
-                {vipError ? (
-                  <div className="alert alert--error" role="alert">
-                    {vipError}
-                  </div>
-                ) : null}
-                <div className="field">
-                  <label className="field__label" htmlFor="vip-client">
-                    Nama klien
-                  </label>
-                  <input
-                    id="vip-client"
-                    className="control mono"
-                    value={vipClientName}
-                    onChange={(e) => setVipClientName(e.target.value)}
-                    disabled={vipBusy}
-                    required
-                  />
-                </div>
-                <div className="field">
-                  <label className="field__label" htmlFor="vip-ip">
-                    IP VPS
-                  </label>
-                  <input
-                    id="vip-ip"
-                    className="control mono"
-                    inputMode="decimal"
-                    autoComplete="off"
-                    placeholder="203.0.113.10"
-                    value={vipIp}
-                    onChange={(e) => setVipIp(e.target.value)}
-                    disabled={vipBusy}
-                    required
-                  />
-                </div>
 
-                <div className="field">
-                  <span className="field__label" id="vip-expiry-label">
-                    Masa aktif
-                  </span>
-                  <div
-                    className="choice-grid"
-                    role="radiogroup"
-                    aria-labelledby="vip-expiry-label"
-                  >
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={vipExpiryKind === "duration"}
-                      className={`choice${vipExpiryKind === "duration" ? " choice--active" : ""}`}
-                      onClick={() => setVipExpiryKind("duration")}
-                      disabled={vipBusy}
-                    >
-                      <span className="choice__title">Custom</span>
-                      <span className="choice__desc">
-                        Pilih angka + satuan waktu
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={vipExpiryKind === "lifetime"}
-                      className={`choice${vipExpiryKind === "lifetime" ? " choice--active" : ""}`}
-                      onClick={() => setVipExpiryKind("lifetime")}
-                      disabled={vipBusy}
-                    >
-                      <span className="choice__title">Lifetime</span>
-                      <span className="choice__desc">
-                        Seumur hidup, tidak expired
-                      </span>
-                    </button>
-                  </div>
-                  {vipExpiryKind === "duration" ? (
-                    <div className="expiry-row">
-                      <label htmlFor="vip-expiry-value" className="sr-only">
-                        Durasi masa aktif
-                      </label>
-                      <input
-                        id="vip-expiry-value"
-                        className="control mono"
-                        type="number"
-                        min={1}
-                        max={9999}
-                        step={1}
-                        inputMode="numeric"
-                        value={vipExpiryValue}
-                        onChange={(e) => setVipExpiryValue(e.target.value)}
-                        disabled={vipBusy}
-                      />
-                      <label htmlFor="vip-expiry-unit" className="sr-only">
-                        Satuan waktu
-                      </label>
-                      <select
-                        id="vip-expiry-unit"
-                        className="control"
-                        value={vipExpiryUnit}
-                        onChange={(e) =>
-                          setVipExpiryUnit(e.target.value as ExpiryUnit)
-                        }
-                        disabled={vipBusy}
-                      >
-                        {EXPIRY_UNITS.map((u) => (
-                          <option key={u} value={u}>
-                            {EXPIRY_UNIT_LABELS[u]}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  ) : null}
-                  <span className="field__hint">
-                    Total: <strong>{formatRupiah(vipPricePreview)}</strong>{" "}
-                    (harga diatur admin)
-                  </span>
-                </div>
-
-                <div className="field">
-                  <span className="field__label" id="vip-method-label">
-                    Metode subdomain
-                  </span>
-                  <div
-                    className="choice-grid"
-                    role="radiogroup"
-                    aria-labelledby="vip-method-label"
-                  >
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={vipMethod === "custom"}
-                      className={`choice${vipMethod === "custom" ? " choice--active" : ""}`}
-                      onClick={() => setVipMethod("custom")}
-                      disabled={vipBusy}
-                    >
-                      <span className="choice__title">Subdomain sendiri</span>
-                      <span className="choice__desc">
-                        Isi subdomain + NS; DNS kamu atur sendiri
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={vipMethod === "managed"}
-                      className={`choice${vipMethod === "managed" ? " choice--active" : ""}`}
-                      onClick={() => setVipMethod("managed")}
-                      disabled={vipBusy || domains.length === 0}
-                    >
-                      <span className="choice__title">Domain admin</span>
-                      <span className="choice__desc">
-                        {domains.length
-                          ? `${domains.length} domain tersedia · record A & NS otomatis`
-                          : "Belum ada domain admin aktif"}
-                      </span>
-                    </button>
-                  </div>
-                </div>
-
-                {vipMethod === "custom" ? (
-                  <>
-                    <div className="field">
-                      <label className="field__label" htmlFor="vip-fqdn">
-                        Subdomain
-                      </label>
-                      <input
-                        id="vip-fqdn"
-                        className="control mono"
-                        autoComplete="off"
-                        autoCapitalize="none"
-                        spellCheck={false}
-                        placeholder="sg.domainanda.com"
-                        value={vipFqdn}
-                        onChange={(e) => setVipFqdn(e.target.value)}
-                        disabled={vipBusy}
-                        required
-                      />
-                    </div>
-                    <div className="field">
-                      <label className="field__label" htmlFor="vip-ns">
-                        Nameserver (NS)
-                      </label>
-                      <input
-                        id="vip-ns"
-                        className="control mono"
-                        autoComplete="off"
-                        autoCapitalize="none"
-                        spellCheck={false}
-                        placeholder="ns-sg.domainanda.com"
-                        value={vipNs}
-                        onChange={(e) => setVipNs(e.target.value)}
-                        disabled={vipBusy}
-                      />
-                      <span className="field__hint">
-                        Pola <span className="mono">ns-&lt;subdomain&gt;</span>.
-                      </span>
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <div className="field">
-                      <label className="field__label" htmlFor="vip-domain">
-                        Domain admin
-                      </label>
-                      <select
-                        id="vip-domain"
-                        className="control"
-                        value={vipDomain}
-                        onChange={(e) => setVipDomain(e.target.value)}
-                        disabled={vipBusy}
-                      >
-                        {domains.map((d) => (
-                          <option key={d.name} value={d.name}>
-                            {d.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="field">
-                      <label className="field__label" htmlFor="vip-subdomain">
-                        Subdomain
-                      </label>
-                      <input
-                        id="vip-subdomain"
-                        className="control mono"
-                        autoComplete="off"
-                        autoCapitalize="none"
-                        spellCheck={false}
-                        placeholder="sg"
-                        value={vipSubdomain}
-                        onChange={(e) => setVipSubdomain(e.target.value)}
-                        disabled={vipBusy}
-                        required
-                      />
-                      <span className="field__hint">
-                        {vipSubdomain.trim()
-                          ? `${vipSubdomain.trim().toLowerCase()}.${vipDomain} · NS ns-${vipSubdomain.trim().toLowerCase()}.${vipDomain}`
-                          : "Record A dan NS dibuat otomatis di Cloudflare saat kode dipakai setup."}
-                      </span>
-                    </div>
-                  </>
-                )}
-
-                <button
-                  type="submit"
-                  className="btn btn--primary btn--block"
-                  disabled={vipBusy}
+              <div className="field">
+                <span className="field__label" id="vip-method-label">
+                  Metode subdomain
+                </span>
+                <div
+                  className="choice-grid"
+                  role="radiogroup"
+                  aria-labelledby="vip-method-label"
                 >
-                  {vipBusy ? "Membuat…" : "Buat lisensi VIP"}
-                </button>
-              </form>
-            )}
-          </div>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={vipMethod === "custom"}
+                    className={`choice${vipMethod === "custom" ? " choice--active" : ""}`}
+                    onClick={() => setVipMethod("custom")}
+                    disabled={vipBusy}
+                  >
+                    <span className="choice__title">Subdomain sendiri</span>
+                    <span className="choice__desc">
+                      Isi subdomain + NS; DNS kamu atur sendiri
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={vipMethod === "managed"}
+                    className={`choice${vipMethod === "managed" ? " choice--active" : ""}`}
+                    onClick={() => setVipMethod("managed")}
+                    disabled={vipBusy || domains.length === 0}
+                  >
+                    <span className="choice__title">Domain admin</span>
+                    <span className="choice__desc">
+                      {domains.length
+                        ? `${domains.length} domain tersedia · record A & NS otomatis`
+                        : "Belum ada domain admin aktif"}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              {vipMethod === "custom" ? (
+                <>
+                  <div className="field">
+                    <label className="field__label" htmlFor="vip-fqdn">
+                      Subdomain
+                    </label>
+                    <input
+                      id="vip-fqdn"
+                      className="control mono"
+                      autoComplete="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      placeholder="sg.domainanda.com"
+                      value={vipFqdn}
+                      onChange={(e) => setVipFqdn(e.target.value)}
+                      disabled={vipBusy}
+                      required
+                    />
+                  </div>
+                  <div className="field">
+                    <label className="field__label" htmlFor="vip-ns">
+                      Nameserver (NS)
+                    </label>
+                    <input
+                      id="vip-ns"
+                      className="control mono"
+                      autoComplete="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      placeholder="ns-sg.domainanda.com"
+                      value={vipNs}
+                      onChange={(e) => setVipNs(e.target.value)}
+                      disabled={vipBusy}
+                    />
+                    <span className="field__hint">
+                      Pola <span className="mono">ns-&lt;subdomain&gt;</span>.
+                    </span>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="field">
+                    <label className="field__label" htmlFor="vip-domain">
+                      Domain admin
+                    </label>
+                    <select
+                      id="vip-domain"
+                      className="control"
+                      value={vipDomain}
+                      onChange={(e) => setVipDomain(e.target.value)}
+                      disabled={vipBusy}
+                    >
+                      {domains.map((d) => (
+                        <option key={d.name} value={d.name}>
+                          {d.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label className="field__label" htmlFor="vip-subdomain">
+                      Subdomain
+                    </label>
+                    <input
+                      id="vip-subdomain"
+                      className="control mono"
+                      autoComplete="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      placeholder="sg"
+                      value={vipSubdomain}
+                      onChange={(e) => setVipSubdomain(e.target.value)}
+                      disabled={vipBusy}
+                      required
+                    />
+                    <span className="field__hint">
+                      {vipSubdomain.trim()
+                        ? `${vipSubdomain.trim().toLowerCase()}.${vipDomain} · NS ns-${vipSubdomain.trim().toLowerCase()}.${vipDomain}`
+                        : "Record A dan NS dibuat otomatis di Cloudflare saat kode dipakai setup."}
+                    </span>
+                  </div>
+                </>
+              )}
+
+              <button
+                type="submit"
+                className="btn btn--primary btn--block"
+                disabled={vipBusy}
+              >
+                {vipBusy ? "Membuat…" : "Buat lisensi VIP"}
+              </button>
+            </form>
+          )}
         </section>
 
         {account ? (
-          <section className="card" style={{ marginTop: 24 }}>
+          <section
+            id="lisensi"
+            className="card section-card"
+            aria-labelledby="lisensi-title"
+          >
             <div className="card__head">
               <div>
-                <h2 className="card__title">Lisensi di akun kamu</h2>
+                <span className="section-tag">Dashboard</span>
+                <h2 className="card__title" id="lisensi-title">
+                  Lisensi di akun kamu
+                </h2>
                 <p className="card__sub">
                   Pantau status, bayar lisensi VIP, dan ajukan perpanjangan.
                 </p>
@@ -1702,10 +1867,17 @@ export function UserApp({ meta }: { meta: MetaResponse }) {
           </section>
         ) : null}
 
-        <section className="card" style={{ marginTop: 24 }}>
+        <section
+          id="pembayaran"
+          className="card section-card"
+          aria-labelledby="pembayaran-title"
+        >
           <div className="card__head">
             <div>
-              <h2 className="card__title">Metode pembayaran</h2>
+              <span className="section-tag">Info</span>
+              <h2 className="card__title" id="pembayaran-title">
+                Metode pembayaran
+              </h2>
               <p className="card__sub">
                 QRIS, e-wallet, dan transfer bank yang diterima. Diatur langsung
                 oleh admin.
@@ -1715,10 +1887,17 @@ export function UserApp({ meta }: { meta: MetaResponse }) {
           <PaymentMethodsView methods={paymentMethods} settings={settings} />
         </section>
 
-        <section className="card" style={{ marginTop: 24 }}>
+        <section
+          id="cek"
+          className="card section-card"
+          aria-labelledby="cek-title"
+        >
           <div className="card__head">
             <div>
-              <h2 className="card__title">Cek status lisensi</h2>
+              <span className="section-tag">Tanpa login</span>
+              <h2 className="card__title" id="cek-title">
+                Cek status lisensi
+              </h2>
               <p className="card__sub">
                 Masukkan IP VPS untuk melihat status lisensi tanpa login.
               </p>
@@ -1791,10 +1970,17 @@ export function UserApp({ meta }: { meta: MetaResponse }) {
           ) : null}
         </section>
 
-        <section className="card" style={{ marginTop: 24 }}>
+        <section
+          id="faq"
+          className="card section-card"
+          aria-labelledby="faq-title"
+        >
           <div className="card__head">
             <div>
-              <h2 className="card__title">Pertanyaan umum</h2>
+              <span className="section-tag">FAQ</span>
+              <h2 className="card__title" id="faq-title">
+                Pertanyaan umum
+              </h2>
               <p className="card__sub">
                 Hal yang paling sering ditanyakan tentang lisensi
                 autoscript-vip.

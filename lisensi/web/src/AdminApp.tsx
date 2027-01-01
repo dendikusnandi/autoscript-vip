@@ -181,6 +181,7 @@ export function AdminApp({
   const [auth, setAuth] = useState<"checking" | "login" | "authed">("checking");
   const [tab, setTab] = useState<Tab>("overview");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [loginBusy, setLoginBusy] = useState(false);
   const [loginError, setLoginError] = useState("");
   const { show, node: toastNode } = useToast();
@@ -1053,17 +1054,27 @@ export function AdminApp({
               <label className="field__label" htmlFor="admin-password">
                 Password admin
               </label>
-              <input
-                id="admin-password"
-                type="password"
-                className="control"
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                disabled={loginBusy}
-                autoFocus
-                required
-              />
+              <div className="password-row">
+                <input
+                  id="admin-password"
+                  type={showPassword ? "text" : "password"}
+                  className="control"
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  disabled={loginBusy}
+                  autoFocus
+                  required
+                />
+                <button
+                  type="button"
+                  className="btn btn--sm btn--ghost"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-pressed={showPassword}
+                >
+                  {showPassword ? "Sembunyikan" : "Lihat"}
+                </button>
+              </div>
             </div>
             <button
               type="submit"
@@ -1072,6 +1083,9 @@ export function AdminApp({
             >
               {loginBusy ? "Masuk…" : "Masuk"}
             </button>
+            <p className="field__hint" style={{ textAlign: "center" }}>
+              Panel privat — jangan bagikan alamat atau password ke siapa pun.
+            </p>
           </form>
         </div>
       </div>
@@ -1111,6 +1125,14 @@ export function AdminApp({
           ) : (
             <span className="badge badge--muted">Cloudflare belum diatur</span>
           )}
+          <button
+            type="button"
+            className="btn btn--sm btn--ghost"
+            onClick={() => void loadAll()}
+          >
+            <IconRefresh width={16} height={16} />
+            Muat ulang
+          </button>
           <button type="button" className="btn btn--sm" onClick={onLogout}>
             <IconLogout width={16} height={16} />
             Keluar
@@ -1240,7 +1262,11 @@ export function AdminApp({
                 <div className="stat__value">{counts.free}</div>
                 <div className="stat__label">Paket gratis</div>
               </div>
-              <div className="stat">
+              <div
+                className={
+                  counts.pendingPayment > 0 ? "stat stat--accent" : "stat"
+                }
+              >
                 <div className="stat__value">{counts.pendingPayment}</div>
                 <div className="stat__label">VIP belum bayar</div>
               </div>
@@ -1251,6 +1277,73 @@ export function AdminApp({
               <div className="stat">
                 <div className="stat__value">{counts.lifetime}</div>
                 <div className="stat__label">Lifetime</div>
+              </div>
+              <div className="stat">
+                <div className="stat__value">
+                  {stats?.accounts ?? accounts?.length ?? 0}
+                </div>
+                <div className="stat__label">Akun terdaftar</div>
+              </div>
+              <div className="stat">
+                <div className="stat__value">{stats?.active7d ?? 0}</div>
+                <div className="stat__label">Aktif 7 hari</div>
+              </div>
+              <div className="stat">
+                <div className="stat__value">
+                  {stats?.domainsActive ?? 0}/{stats?.domains ?? 0}
+                </div>
+                <div className="stat__label">Domain aktif</div>
+              </div>
+            </div>
+
+            <div className="card quick-actions">
+              <div className="card__head">
+                <div>
+                  <h2 className="card__title">Aksi cepat</h2>
+                  <p className="card__sub">
+                    Pindah ke menu yang paling sering dipakai.
+                  </p>
+                </div>
+              </div>
+              <div className="row-actions">
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  onClick={() => setTab("licenses")}
+                >
+                  <IconShield width={14} height={14} /> Kelola lisensi
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  onClick={() => {
+                    setTab("accounts");
+                    loadAccounts().catch(handleAuthError);
+                  }}
+                >
+                  <IconShield width={14} height={14} /> Kelola akun
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  onClick={() => setTab("payments")}
+                >
+                  <IconGlobe width={14} height={14} /> Metode pembayaran
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  onClick={() => setTab("domains")}
+                >
+                  <IconGlobe width={14} height={14} /> Domain
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  onClick={() => setTab("settings")}
+                >
+                  <IconSettings width={14} height={14} /> Pengaturan
+                </button>
               </div>
             </div>
 

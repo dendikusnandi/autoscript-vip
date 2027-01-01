@@ -40,13 +40,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const simulate = envBool(env.LICENSE_SIMULATE, false);
   const dataDir = env.LICENSE_DATA_DIR || "/var/lib/autoscript-license";
   const userHost = (env.LICENSE_USER_HOST || "user.own.web.id").toLowerCase();
-  const adminHost = (
-    env.LICENSE_ADMIN_HOST || "admins.own.web.id"
-  ).toLowerCase();
-  const hostModes: Record<string, HostMode> = {
-    [userHost]: "user",
-    [adminHost]: "admin",
-  };
+  const adminHost = (env.LICENSE_ADMIN_HOST || "").trim().toLowerCase();
+  const hostModes: Record<string, HostMode> = { [userHost]: "user" };
+  if (adminHost) hostModes[adminHost] = "admin";
   const allowLocal = envBool(env.LICENSE_ALLOW_LOCAL_HOSTS, simulate);
   if (allowLocal) {
     for (const host of LOCAL_ADMIN_HOSTS) hostModes[host] = "admin";

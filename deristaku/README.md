@@ -4,7 +4,7 @@ Panel web untuk VPS: kelola mapping **subdomain → port** (misalnya bot Telegra
 
 ## Fitur
 
-- Login admin dengan password (sesi cookie HttpOnly, rate-limit percobaan login).
+- Login admin dengan password.
 - CRUD mapping: nama, domain (dropdown zona dari API token Cloudflare), subdomain, port, proxy Cloudflare, aktif/nonaktif, catatan.
 - Mode proxy (awan oranye): pointing otomatis penuh, TTL Auto. Mode DNS only (awan abu-abu): TTL manual seperti Cloudflare.
 - Sinkron DNS otomatis ke Cloudflare (record A ke IP VPS) saat mapping dibuat/diubah/dihapus.
@@ -28,7 +28,7 @@ npm install
 npm run dev        # Vite di :3000 + API di :8787 (password dari DERISTAKU_ADMIN_PASSWORD)
 ```
 
-Jika `DERISTAKU_ADMIN_PASSWORD` tidak diisi saat pertama jalan, password admin acak dibuat dan dicetak di log.
+Jika `DERISTAKU_ADMIN_PASSWORD` tidak diisi saat pertama jalan, password admin dibuat otomatis dan dicetak di log.
 
 ```bash
 npm run typecheck  # TypeScript strict (server + web)

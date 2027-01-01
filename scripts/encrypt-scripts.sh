@@ -2,8 +2,8 @@
 # Enkripsi script autoscript-vip untuk dipublikasikan di GitHub.
 #
 # Sumber plaintext: plain/setup.sh dan plain/menu/* (folder plain/ tidak di-commit).
-# Hasil:            enc/setup.sh, enc/menu/<nama>.sh (ciphertext berekstensi .sh),
-#                   dan enc/manifest.tsv berisi: target <TAB> file terenkripsi <TAB> sha256.
+# Hasil:            autoscript-vip/setup.sh, autoscript-vip/menu/<nama>.sh (ciphertext berekstensi .sh),
+#                   dan autoscript-vip/manifest.tsv berisi: target <TAB> file terenkripsi <TAB> sha256.
 #
 # Cara pakai:
 #   SCRIPT_KEY=<64 hex> scripts/encrypt-scripts.sh [folder-sumber] [folder-keluaran]
@@ -13,7 +13,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SRC="${1:-$ROOT/plain}"
-OUT="${2:-$ROOT/enc}"
+OUT="${2:-$ROOT/autoscript-vip}"
 KEY_FILE="${KEY_FILE:-$ROOT/plain/.script-key}"
 
 if [ -z "${SCRIPT_KEY:-}" ] && [ -f "$KEY_FILE" ]; then

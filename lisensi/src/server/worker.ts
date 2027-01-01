@@ -40,14 +40,12 @@ function truthy(value: string | undefined): boolean {
   );
 }
 
-function configFromEnv(env: Env): Config {
+export function configFromEnv(env: Env): Config {
   const simulate = truthy(env.SIMULATE);
   const userHost = (env.USER_HOST || "user.own.web.id").toLowerCase();
-  const adminHost = (env.ADMIN_HOST || "admins.own.web.id").toLowerCase();
-  const hostModes: Record<string, HostMode> = {
-    [userHost]: "user",
-    [adminHost]: "admin",
-  };
+  const adminHost = (env.ADMIN_HOST || "").trim().toLowerCase();
+  const hostModes: Record<string, HostMode> = { [userHost]: "user" };
+  if (adminHost) hostModes[adminHost] = "admin";
   if (truthy(env.ALLOW_LOCAL_HOSTS)) {
     for (const host of LOCAL_ADMIN_HOSTS) hostModes[host] = "admin";
     for (const host of LOCAL_USER_HOSTS) hostModes[host] = "user";
