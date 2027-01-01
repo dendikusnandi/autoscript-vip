@@ -146,49 +146,64 @@ request_key() {
 }
 
 fetch_manifest() {
-    local out="$1"
+    local out="$1" target enc_rel hash have_setup=0
     if ! download "$ENC_BASE/manifest.tsv" "$out"; then
         echo "[ERROR] Gagal mengunduh manifest script dari $ENC_BASE/manifest.tsv" >&2
         return 1
     fi
-    if grep -q '^setup\.sh[[:space:]]' "$out" 2>/dev/null; then :; else
+    while IFS=$'\t' read -r target enc_rel hash; do
+        [ -n "$target" ] || continue
+        if ! [[ "$hash" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "[ERROR] Isi manifest script tidak dikenal." >&2
+            return 1
+        fi
+        if [ "$target" = "setup.sh" ]; then
+            if [ "$enc_rel" != "setup.sh" ]; then
+                echo "[ERROR] Isi manifest script tidak dikenal." >&2
+                return 1
+            fi
+            have_setup=1
+        elif [[ "$target" == menu/* ]] && [ "$enc_rel" = "$target.sh" ]; then
+            :
+        else
+            echo "[ERROR] Isi manifest script tidak dikenal." >&2
+            return 1
+        fi
+    done < "$out"
+    if [ "$have_setup" -ne 1 ]; then
         echo "[ERROR] Manifest script tidak valid." >&2
-        return 1
-    fi
-    if grep -vE '^(setup\.sh|menu/[A-Za-z0-9._-]+)[[:space:]]+[0-9a-f]{64}$' "$out" | grep -q .; then
-        echo "[ERROR] Isi manifest script tidak dikenal." >&2
         return 1
     fi
 }
 
 decrypt_manifest() {
-    local manifest="$1" work="$2" filter="${3:-all}" rel hash tmp dec count=0
-    while IFS=$'\t' read -r rel hash; do
-        [ -n "$rel" ] || continue
-        if [ "$filter" = "menu" ] && [[ "$rel" != menu/* ]]; then
+    local manifest="$1" work="$2" filter="${3:-all}" target enc_rel hash tmp dec count=0
+    while IFS=$'\t' read -r target enc_rel hash; do
+        [ -n "$target" ] || continue
+        if [ "$filter" = "menu" ] && [[ "$target" != menu/* ]]; then
             continue
         fi
-        tmp="$work/.download.enc"
-        if ! download "$ENC_BASE/$rel.enc" "$tmp"; then
-            echo "[ERROR] Gagal mengunduh $rel.enc" >&2
+        tmp="$work/.download.tmp"
+        if ! download "$ENC_BASE/$enc_rel" "$tmp"; then
+            echo "[ERROR] Gagal mengunduh $enc_rel" >&2
             return 1
         fi
         if [ "$(sha256sum "$tmp" | awk '{print $1}')" != "$hash" ]; then
-            echo "[ERROR] Checksum $rel.enc tidak cocok (unduhan rusak atau repo diubah)." >&2
+            echo "[ERROR] Checksum $enc_rel tidak cocok (unduhan rusak atau repo diubah)." >&2
             rm -f "$tmp"
             return 1
         fi
-        mkdir -p "$work/$(dirname "$rel")"
-        dec="$work/$rel"
+        mkdir -p "$work/$(dirname "$target")"
+        dec="$work/$target"
         if ! openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 \
             -pass env:SCRIPT_KEY -in "$tmp" -out "$dec" 2>/dev/null; then
-            echo "[ERROR] Gagal mendekripsi $rel (kunci salah atau file rusak)." >&2
+            echo "[ERROR] Gagal mendekripsi $enc_rel (kunci salah atau file rusak)." >&2
             rm -f "$tmp" "$dec"
             return 1
         fi
         rm -f "$tmp"
         if ! head -c 2 "$dec" | grep -q '^#!'; then
-            echo "[ERROR] Hasil dekripsi $rel bukan script." >&2
+            echo "[ERROR] Hasil dekripsi $enc_rel bukan script." >&2
             return 1
         fi
         chmod 755 "$dec"

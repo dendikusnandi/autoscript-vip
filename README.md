@@ -87,7 +87,7 @@ Login ke VPS Anda sebagai **root** (`sudo -i`), lalu salin dan jalankan kode ber
 apt update -y && apt install -y wget curl ca-certificates openssl && wget -qO install.sh https://raw.githubusercontent.com/dendikusnandi/autoscript-vip/main/install.sh && chmod +x install.sh && ./install.sh
 ```
 
-> 🔐 **Script di GitHub terenkripsi (AES-256-CBC)** — file asli `setup.sh` dan seluruh `menu/*` tidak ada lagi di repo; yang tersimpan hanya ciphertext di folder `enc/` beserta `enc/manifest.tsv` (checksum). `install.sh` adalah satu-satunya file publik yang bisa dibaca:
+> 🔐 **Script di GitHub terenkripsi (AES-256-CBC)** — file asli `setup.sh` dan seluruh `menu/*` tidak ada lagi di repo; yang tersimpan hanya ciphertext berekstensi `.sh`: `enc/setup.sh` dan `enc/menu/<nama>.sh`, beserta `enc/manifest.tsv` (target, file terenkripsi, SHA-256). Isi file `.sh` di `enc/` tetap terenkripsi penuh — hanya `install.sh`, `README.md`, `media/`, dan `slowdns/` yang bisa dibaca biasa:
 >
 > 1. Anda cukup paste **satu kode lisensi** (`DRS-XXXX-XXXX-XXXX`) — `install.sh` tidak menanyakan subdomain/NS lagi.
 > 2. `install.sh` meminta **token dekripsi sekali pakai** ke [https://user.own.web.id](https://user.own.web.id) (`POST /api/setup/unlock/issue`). Token hanya berlaku **30 menit**, terikat ke **IP VPS** sumber request, dan hanya diberikan bila lisensi valid (IP cocok, belum kedaluwarsa, VIP sudah dibayar, tidak dicabut).
@@ -212,7 +212,7 @@ bash /opt/deristaku/deploy/panel-config.sh restart
   scripts/encrypt-scripts.sh            # baca plain/ dan tulis ulang enc/ + enc/manifest.tsv
   git add enc && git commit -m "release: enkripsi ulang script"
   ```
-  Script dienkripsi per file dengan `openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -pass env:SCRIPT_KEY`, IV acak per file, dan setiap file ciphertext dicatat SHA-256-nya di `enc/manifest.tsv`.
+  Script dienkripsi per file dengan `openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -pass env:SCRIPT_KEY`, IV acak per file. Nama file ciphertext memakai ekstensi `.sh` (`enc/setup.sh`, `enc/menu/<nama>.sh`) supaya seragam dengan script aslinya, tetapi isinya ciphertext biner; setiap baris `enc/manifest.tsv` berisi `target<TAB>file terenkripsi<TAB>sha256`.
 - **Rotasi kunci** (bila kunci bocor/hilang): buat kunci baru `openssl rand -hex 32`, simpan ke `plain/.script-key`, jalankan `npx wrangler secret put SCRIPT_KEY` (dari folder `lisensi/`, tempel kunci baru), lalu `scripts/encrypt-scripts.sh` dan push `enc/`. Token lama otomatis tidak bisa membuka file baru.
 - **Endpoint Worker** (`lisensi/src/server/app.ts`, tabel D1 `unlock_tokens` di `lisensi/migrations/0004_unlock_tokens.sql`):
   - `POST /api/setup/unlock/issue` `{ code }` → `{ token, expiresAt, ttlSeconds: 1800 }`. Rate limit 10 permintaan / 10 menit / IP. Validasi memakai `checkLicenseUsable()` yang sama dengan aktivasi (IP = `clientIp(request)`, tidak pernah dari body).

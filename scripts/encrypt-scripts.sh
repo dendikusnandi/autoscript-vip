@@ -2,7 +2,8 @@
 # Enkripsi script autoscript-vip untuk dipublikasikan di GitHub.
 #
 # Sumber plaintext: plain/setup.sh dan plain/menu/* (folder plain/ tidak di-commit).
-# Hasil:            enc/setup.sh.enc, enc/menu/<nama>.enc, enc/manifest.tsv (di-commit).
+# Hasil:            enc/setup.sh, enc/menu/<nama>.sh (ciphertext berekstensi .sh),
+#                   dan enc/manifest.tsv berisi: target <TAB> file terenkripsi <TAB> sha256.
 #
 # Cara pakai:
 #   SCRIPT_KEY=<64 hex> scripts/encrypt-scripts.sh [folder-sumber] [folder-keluaran]
@@ -46,16 +47,24 @@ mapfile -t CANDIDATES < <(
 files=()
 for f in "${CANDIDATES[@]}"; do
     rel="${f#"$SRC"/}"
-    mkdir -p "$TMP_OUT/$(dirname "$rel")"
+    target="$rel"
+    if [ "$rel" = "setup.sh" ]; then
+        enc_rel="$rel"
+    else
+        enc_rel="$rel.sh"
+    fi
+    mkdir -p "$TMP_OUT/$(dirname "$enc_rel")"
     openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -md sha256 \
-        -pass env:SCRIPT_KEY -in "$f" -out "$TMP_OUT/$rel.enc"
-    files+=("$rel")
+        -pass env:SCRIPT_KEY -in "$f" -out "$TMP_OUT/$enc_rel"
+    files+=("$target"$'\t'"$enc_rel")
 done
 
 : > "$TMP_OUT/manifest.tsv"
-for rel in "${files[@]}"; do
-    hash="$(sha256sum "$TMP_OUT/$rel.enc" | awk '{print $1}')"
-    printf '%s\t%s\n' "$rel" "$hash" >> "$TMP_OUT/manifest.tsv"
+for entry in "${files[@]}"; do
+    target="${entry%%$'\t'*}"
+    enc_rel="${entry#*$'\t'}"
+    hash="$(sha256sum "$TMP_OUT/$enc_rel" | awk '{print $1}')"
+    printf '%s\t%s\t%s\n' "$target" "$enc_rel" "$hash" >> "$TMP_OUT/manifest.tsv"
 done
 
 rm -rf "$OUT"
